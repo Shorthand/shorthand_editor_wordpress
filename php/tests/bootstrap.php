@@ -1323,6 +1323,13 @@ function tests_wp_actions_done( string $hook_name ): array {
 	return $GLOBALS['tests_wp_state']['actions_done'][ $hook_name ] ?? array();
 }
 
+/**
+ * How many times an action has started, from the `do_action()` calls a test made.
+ */
+function did_action( string $hook_name ): int {
+	return count( tests_wp_actions_done( $hook_name ) );
+}
+
 function esc_html_e( string $text, string $domain = '' ): void {
 	echo esc_html( $text );
 }

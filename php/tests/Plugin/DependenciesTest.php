@@ -57,7 +57,24 @@ final class DependenciesTest extends WordPressTestCase {
 		$this->assertTrue( $dependencies->test_cron->init_called );
 	}
 
-	public function test_get_post_api_passes_a_theshed_uploads_filter_result_to_the_bundle_store(): void {
+	/**
+	 * In an admin request `PostAPI` is built at `plugins_loaded`, before a
+	 * sidecar may have added its filter, so building it applies none.
+	 */
+	public function test_get_post_api_does_not_apply_the_uploads_filter(): void {
+		( new TestDependencies() )->get_post_api();
+
+		$this->assertSame( array(), \tests_wp_get_filter_args( 'theshed_uploads' ) );
+	}
+
+	/**
+	 * The bug this guards: a filter added after `PostAPI` was built went
+	 * unused, and the delete reached the local folder only.
+	 */
+	public function test_a_filter_added_after_get_post_api_is_used_by_the_first_file_operation(): void {
+		do_action( 'init' );
+
+		$post_api  = ( new TestDependencies() )->get_post_api();
 		$decorator = new FakeUploads();
 
 		add_filter(
@@ -67,15 +84,44 @@ final class DependenciesTest extends WordPressTestCase {
 			}
 		);
 
-		$post_api = ( new TestDependencies() )->get_post_api();
+		\tests_wp_set_post_meta(
+			7,
+			'story_manifest',
+			array(
+				'article.html' => array(
+					'size' => 1,
+					'crc'  => 1,
+				),
+			)
+		);
 
-		$bundles = $this->getPrivateProperty( $post_api, 'bundles' );
-		$uploads = $this->getPrivateProperty( $bundles, 'uploads' );
+		$post_api->delete_story_bundle( 7, 'aBc123' );
 
-		$this->assertSame( $decorator, $uploads );
+		$this->assertSame( 1, $decorator->deletes() );
 	}
 
-	public function test_get_post_api_falls_back_to_wp_uploads_when_the_filter_returns_a_non_uploads_value(): void {
+	public function test_the_first_file_operation_uses_a_theshed_uploads_filter_result(): void {
+		do_action( 'init' );
+
+		$decorator = new FakeUploads();
+
+		add_filter(
+			'theshed_uploads',
+			static function () use ( $decorator ): Uploads {
+				return $decorator;
+			}
+		);
+
+		$this->assertSame( $decorator, $this->resolved( ( new TestDependencies() )->get_post_api() ) );
+		$this->assertSame( array(), \tests_wp_doing_it_wrong() );
+	}
+
+	/**
+	 * A silent fallback would hide a broken sidecar, so it is reported.
+	 */
+	public function test_a_filter_value_that_is_not_an_uploads_falls_back_to_wp_uploads_and_is_reported(): void {
+		do_action( 'init' );
+
 		add_filter(
 			'theshed_uploads',
 			static function () {
@@ -83,12 +129,41 @@ final class DependenciesTest extends WordPressTestCase {
 			}
 		);
 
-		$post_api = ( new TestDependencies() )->get_post_api();
+		$this->assertInstanceOf( WpUploads::class, $this->resolved( ( new TestDependencies() )->get_post_api() ) );
+		$this->assertCount( 1, \tests_wp_doing_it_wrong() );
+	}
 
+	/**
+	 * A sidecar may add its filter at any time before `init`, so choosing the
+	 * store earlier may miss it.
+	 */
+	public function test_choosing_the_store_before_init_is_reported(): void {
+		$this->resolved( ( new TestDependencies() )->get_post_api() );
+
+		$this->assertCount( 1, \tests_wp_doing_it_wrong() );
+	}
+
+	public function test_choosing_the_store_after_init_is_not_reported(): void {
+		do_action( 'init' );
+
+		$this->resolved( ( new TestDependencies() )->get_post_api() );
+
+		$this->assertSame( array(), \tests_wp_doing_it_wrong() );
+	}
+
+	/**
+	 * Runs one file operation through the store `PostAPI` holds, and answers
+	 * the store it resolved to.
+	 *
+	 * @param \Shorthand\Services\PostAPI $post_api Instance to read.
+	 */
+	private function resolved( PostAPI $post_api ): Uploads {
 		$bundles = $this->getPrivateProperty( $post_api, 'bundles' );
 		$uploads = $this->getPrivateProperty( $bundles, 'uploads' );
 
-		$this->assertInstanceOf( WpUploads::class, $uploads );
+		$uploads->key( '/var/www/html/wp-content/uploads/probe' );
+
+		return $this->getPrivateProperty( $uploads, 'uploads' );
 	}
 }
 

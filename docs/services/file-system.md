@@ -25,7 +25,8 @@ Source: `php/src/lib/Services/Files/`.
 | Class | Role |
 | --- | --- |
 | `Shorthand\Services\Files\Uploads` | The interface: `write()`, `read_into()`, `delete()`, `make_dir()`, `key()` |
-| `Shorthand\Services\Files\WpUploads` | The only implementation, over `WP_Filesystem` |
+| `Shorthand\Services\Files\WpUploads` | The only store implementation, over `WP_Filesystem` |
+| `Shorthand\Services\Files\LazyUploads` | Applies the `theshed_uploads` filter on the first file operation, then forwards every call to the store it chose |
 | `Shorthand\Services\Files\FileSystem` | Boots `WP_Filesystem` once, and nothing else |
 | `Shorthand\Services\Files\BundleStore` | Opens a bundle for a post, validating the story ID |
 | `Shorthand\Services\Files\Bundle` | One story's files: paths, publish, delete |
@@ -104,6 +105,67 @@ file system is a publish error the author sees, not a fatal.
 `Bundle::publish()` reports it through `_doing_it_wrong()`. The publish still
 succeeds: the story is already in uploads. The directory name is random and
 recorded nowhere, so the report is the only record that the directory was left.
+
+## Decision: resolve uploads on first use
+
+`theshed_uploads` is applied once per request, on the first `Uploads` call,
+through `LazyUploads`. `Dependencies::get_post_api()` builds `PostAPI` with a
+`LazyUploads`, and applies no filter. `Dependencies::resolve_uploads()` applies
+the filter when `LazyUploads` first needs a store.
+
+Building `PostAPI` used to apply the filter. In an admin request,
+`Dependencies::get_admin()` builds `PostAPI` at `plugins_loaded` priority 10,
+as a constructor argument of `AdminController`. A sidecar that adds its filter
+after `plugins_loaded` priority 10 was missed, with no warning, and these
+admin-request operations used the local folder instead of the sidecar's
+store:
+
+- `PostAPI::pull_story_begin()` calls `sweep_story_pulls()`, which deleted old
+  chunks locally only.
+- `pull_story_begin()` calls `Download::start()`, which checked `make_dir()`
+  on the local folder. A read-only local disk blocked a publish the store
+  would accept.
+- `Editor::before_delete_post()` deleted the bundle locally only.
+
+Cron and front-end requests were not affected: `Cron` and `LivePreview` call
+`Dependencies::get_post_api()` only inside their hook callbacks.
+
+Rejected designs:
+
+- **Build `PostAPI` lazily, or set it on its dependents later.** It risks two
+  `PostAPI` instances, and `AdminController` copies `PostAPI` into five objects
+  at `admin_init`.
+- **A callable in `BundleStore`.** It changes six test call sites for the same
+  effect.
+- **Resolve `Uploads` on the `init` hook.** Every request pays to build the
+  decorator, though most requests touch no story file. A filter added on
+  `init` at a later priority is missed again. A miss at a fixed time is the
+  bug this decision removes.
+
+## Rules for resolving uploads on first use
+
+A sidecar adds `theshed_uploads` before `init`. `resolve_uploads()` reports a
+call before `init` through `_doing_it_wrong()`, and goes on. Every file
+operation already runs after `init`, so the rule costs no current code path.
+`did_action( 'init' )` counts `init` from the moment it starts, so a call
+during `init` is not reported. The message is not translated, because
+translations load at `init`.
+
+One `Uploads` per request. `LazyUploads` keeps the store it chose, so a
+decorator is built once and used for every operation in the request.
+
+A `theshed_uploads` value that is not an `Uploads` is reported through
+`_doing_it_wrong()` and replaced by `WpUploads`. A silent fallback would hide
+a broken sidecar, the same way the original bug did.
+
+One `PostAPI` per request, built at once. `PostAPI` is not made lazy or
+replaced after construction. `PostAPI::store_story_text()` sets a
+`storing_text` flag, and `Editor` reads it through `is_storing_text()` on its
+own copy, so the guard needs a single instance. Changing the store changes
+only `Uploads`.
+
+A sidecar whose filter throws or is slow fails on the first file operation:
+a publish, a preview or a delete. It no longer fails on every admin page load.
 
 ## Decision: nothing enumerates or removes a directory
 
@@ -221,7 +283,7 @@ things; nothing else crosses the boundary.
 | Item | Owner | Shape |
 | --- | --- | --- |
 | `Shorthand\Services\Files\Uploads` | This plugin | Interface, five methods. Public from 1.0.12: a change to a signature, or a new method, is a breaking change to the sidecar and needs a major version note here |
-| `theshed_uploads` | This plugin | Filter, applied once in `Dependencies::get_post_api()`. Receives the default `WpUploads`; must return an `Uploads` |
+| `theshed_uploads` | This plugin | Filter, applied once per request on the first file operation, through `LazyUploads`. Add it before `init`. Receives the default `WpUploads`; must return an `Uploads` |
 | `theshed_get_story_url` | This plugin | Filter, already applied in `Bundle::url()`. Receives the local bundle URL; returns the URL a browser should use |
 
 `theshed_uploads` covers every operation `Uploads` exposes, download chunks

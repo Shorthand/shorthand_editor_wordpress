@@ -14,6 +14,7 @@ use Shorthand\Plugin\Templates;
 use Shorthand\Services\AuthStateManager;
 use Shorthand\Services\ConnectionFailureClassifier;
 use Shorthand\Services\Files\BundleStore;
+use Shorthand\Services\Files\LazyUploads;
 use Shorthand\Services\Files\Uploads;
 use Shorthand\Services\Files\WpUploads;
 use Shorthand\Services\LivePreview;
@@ -212,26 +213,67 @@ class Dependencies {
 	public function get_post_api(): PostAPI {
 		$this->boot();
 		if ( ! isset( $this->post_api ) ) {
-			$default_uploads = new WpUploads();
-
-			/**
-			 * Filters the uploads directory the story publish pipeline writes through.
-			 *
-			 * A sidecar plugin returns a decorator to redirect, mirror, or annotate every
-			 * write, read and delete. The five methods of the interface are the whole
-			 * surface: nothing else in the plugin touches uploads.
-			 *
-			 * @param \Shorthand\Services\Files\Uploads $uploads The default implementation.
-			 */
-			$uploads = apply_filters( 'theshed_uploads', $default_uploads );
-
-			if ( ! ( $uploads instanceof Uploads ) ) {
-				$uploads = $default_uploads;
-			}
+			$uploads = new LazyUploads(
+				function (): Uploads {
+					return $this->resolve_uploads();
+				}
+			);
 
 			$this->post_api = new PostAPI( $this->shorthand, $this->get_options(), $this->get_permissions(), $this->get_post_type()->post_type, $this->get_auth_state_manager(), new StoryContentTransformer(), new BundleStore( $uploads ), new StoryTextExtractor(), $this->get_story_cover() );
 		}
 		return $this->post_api;
+	}
+
+	/**
+	 * The uploads directory for this request, from the `theshed_uploads` filter.
+	 *
+	 * Called once, by `LazyUploads`, on the first file operation of the
+	 * request. Every file operation runs after `init`, so a call before it is
+	 * reported: a sidecar that adds its filter later would be missed.
+	 *
+	 * A filter value that is not an `Uploads` is reported and replaced by
+	 * `WpUploads`. Ignoring it without a word would hide a broken sidecar.
+	 *
+	 * See `docs/services/file-system.md`, section "Decision: resolve uploads
+	 * on first use".
+	 */
+	private function resolve_uploads(): Uploads {
+		if ( ! did_action( 'init' ) ) {
+			/* Not translated: translations load at `init`, and translating earlier raises its own notice. */
+			_doing_it_wrong(
+				__METHOD__,
+				'The uploads directory was chosen before init, so a theshed_uploads filter added after this point is missed.',
+				'1.0.12'
+			);
+		}
+
+		$default_uploads = new WpUploads();
+
+		/**
+		 * Filters the uploads directory the story publish pipeline writes through.
+		 *
+		 * A sidecar plugin returns a decorator to redirect, mirror, or annotate every
+		 * write, read and delete. The five methods of the interface are the whole
+		 * surface: nothing else in the plugin touches uploads.
+		 *
+		 * Applied once per request, on the first file operation. Add the filter
+		 * before `init`.
+		 *
+		 * @param \Shorthand\Services\Files\Uploads $uploads The default implementation.
+		 */
+		$uploads = apply_filters( 'theshed_uploads', $default_uploads );
+
+		if ( ! ( $uploads instanceof Uploads ) ) {
+			_doing_it_wrong(
+				__METHOD__,
+				esc_html__( 'The theshed_uploads filter returned a value that is not an Uploads, so it is ignored and the default uploads directory is used.', 'the-shorthand-editor' ),
+				'1.0.12'
+			);
+
+			$uploads = $default_uploads;
+		}
+
+		return $uploads;
 	}
 
 	public function get_story_cover(): StoryCover {
