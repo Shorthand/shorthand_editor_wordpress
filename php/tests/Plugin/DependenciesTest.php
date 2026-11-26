@@ -11,6 +11,7 @@ use Shorthand\Plugin\FrontPage;
 use Shorthand\Plugin\PostType;
 use Shorthand\Plugin\Templates;
 use Shorthand\Services\AuthStateManager;
+use Shorthand\Services\BundleCleanup;
 use Shorthand\Services\Cron;
 use Shorthand\Services\Options;
 use Shorthand\Services\Permissions;
@@ -55,6 +56,22 @@ final class DependenciesTest extends WordPressTestCase {
 		$this->assertTrue( $dependencies->test_templates->init_called );
 		$this->assertTrue( $dependencies->test_front_page->init_called );
 		$this->assertTrue( $dependencies->test_cron->init_called );
+	}
+
+	/**
+	 * A permanent delete also runs from wp-cron, REST and WP-CLI, where no
+	 * admin code loads, so the story files are removed from every request.
+	 */
+	public function test_boot_registers_the_bundle_cleanup_outside_wp_admin(): void {
+		$this->assertFalse( is_admin() );
+
+		( new TestDependencies() )->boot();
+
+		$callbacks = \tests_wp_hook_callbacks( 'before_delete_post' );
+
+		$this->assertCount( 1, $callbacks );
+		$this->assertInstanceOf( BundleCleanup::class, $callbacks[0]['callback'][0] );
+		$this->assertSame( 2, $callbacks[0]['accepted_args'] );
 	}
 
 	/**

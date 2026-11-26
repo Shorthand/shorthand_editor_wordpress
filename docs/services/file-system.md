@@ -125,7 +125,9 @@ store:
 - `pull_story_begin()` calls `Download::start()`, which checked `make_dir()`
   on the local folder. A read-only local disk blocked a publish the store
   would accept.
-- `Editor::before_delete_post()` deleted the bundle locally only.
+- A permanent delete from wp-admin ran `before_delete_post`, then registered
+  by `Editor` and now by `BundleCleanup::before_delete_post()`. It deleted the
+  bundle locally only.
 
 Cron and front-end requests were not affected: `Cron` and `LivePreview` call
 `Dependencies::get_post_api()` only inside their hook callbacks.

@@ -380,11 +380,25 @@ chunk to uploads leaves that chunk, named by no entry.
 
 ## Removing a bundle
 
-Deleting a post runs `Shorthand\Services\PostAPI::delete_story_bundle()`,
-which opens the bundle and calls
-`Shorthand\Services\Files\Bundle::delete()`. Every file the manifest names is
-deleted, then the manifest itself. There is no tree walk and no fallback: the
-manifest is the record on every host.
+Permanently deleting a story post runs
+`Shorthand\Services\PostAPI::delete_story_bundle()`, which opens the bundle and
+calls `Shorthand\Services\Files\Bundle::delete()`. Every file the manifest
+names is deleted, then the manifest itself. There is no tree walk and no
+fallback: the manifest is the record on every host.
+
+`Shorthand\Services\BundleCleanup` registers the `before_delete_post` hook in
+every request, from `Shorthand\Plugin\Dependencies::boot()`. It covers every
+permanent delete:
+
+- wp-admin, including admin-ajax and admin-post;
+- wp-cron emptying the trash, through the `wp_scheduled_delete` event;
+- REST `DELETE` with `force=true`;
+- WP-CLI `wp post delete --force`.
+
+WordPress drops the `story_manifest` post meta with the post. A delete the
+hook missed would lose the only record of the files, and they would stay in
+uploads for good. `BundleCleanup` builds `PostAPI` only for a story post with
+a `story_id`.
 
 Directories are left in place. They cannot be listed, so they cannot be known
 to be empty, and an object store has none to remove.

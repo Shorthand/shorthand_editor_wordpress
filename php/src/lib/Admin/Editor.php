@@ -124,25 +124,10 @@ class Editor {
 		$loader->add_action( 'wp_ajax_shorthand_get_story_cover', $this, 'ajax_get_story_cover', 10, 1 );
 
 		$loader->add_action( 'wp_ajax_shorthand_import_story_cover', $this, 'ajax_import_story_cover', 10, 1 );
-
-		$loader->add_action( 'before_delete_post', $this, 'before_delete_post', 10, 2 );
 	}
 
 	public function get_story_id( WP_Post $post ): string {
 		return get_post_meta( $post->ID, 'story_id', true );
-	}
-
-	public function before_delete_post( int $post_id, WP_Post $post ): void {
-		if ( $post->post_type !== $this->post_type ) {
-			return;
-		}
-
-		$story_id = get_post_meta( $post_id, 'story_id', true );
-		if ( empty( $story_id ) ) {
-			return;
-		}
-
-		$this->post_api->delete_story_bundle( $post_id, $story_id );
 	}
 
 	/**

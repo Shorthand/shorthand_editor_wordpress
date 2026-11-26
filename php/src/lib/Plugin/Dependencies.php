@@ -12,6 +12,7 @@ use Shorthand\Plugin\FrontPage;
 use Shorthand\Plugin\PostType;
 use Shorthand\Plugin\Templates;
 use Shorthand\Services\AuthStateManager;
+use Shorthand\Services\BundleCleanup;
 use Shorthand\Services\ConnectionFailureClassifier;
 use Shorthand\Services\Files\BundleStore;
 use Shorthand\Services\Files\LazyUploads;
@@ -96,6 +97,10 @@ class Dependencies {
 	 * @var \Shorthand\Services\StoryTitleSync
 	 */
 	protected $title_sync;
+	/**
+	 * @var \Shorthand\Services\BundleCleanup
+	 */
+	protected $bundle_cleanup;
 
 	/**
 	 * @var bool
@@ -139,9 +144,11 @@ class Dependencies {
 		$this->cron = $this->create_cron( $this );
 		$this->cron->init();
 
-		$this->title_sync = new StoryTitleSync( $this->shorthand, $this->auth_state_manager, $this->post_type->post_type );
-		$loader           = new Loader();
+		$this->title_sync     = new StoryTitleSync( $this->shorthand, $this->auth_state_manager, $this->post_type->post_type );
+		$this->bundle_cleanup = new BundleCleanup( $this->post_type->post_type, $this );
+		$loader               = new Loader();
 		$this->title_sync->init( $loader );
+		$this->bundle_cleanup->init( $loader );
 		$loader->register();
 
 		$this->booted = true;
