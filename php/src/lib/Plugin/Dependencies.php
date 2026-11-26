@@ -218,7 +218,7 @@ class Dependencies {
 			 * Filters the uploads directory the story publish pipeline writes through.
 			 *
 			 * A sidecar plugin returns a decorator to redirect, mirror, or annotate every
-			 * write, read and delete. The four methods of the interface are the whole
+			 * write, read and delete. The five methods of the interface are the whole
 			 * surface: nothing else in the plugin touches uploads.
 			 *
 			 * @param \Shorthand\Services\Files\Uploads $uploads The default implementation.

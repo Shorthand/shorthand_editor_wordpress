@@ -76,17 +76,20 @@ class Manifest {
 	}
 
 	/**
-	 * Groups the file names that can be one file on some host.
+	 * Groups the file names that are one file in the store.
 	 *
 	 * Two names are one file everywhere when they differ only by `.` or empty
-	 * segments, and one file on a host that ignores case when they differ only
-	 * in case. Either way one may show in place of the other. The story still
-	 * publishes; the fault is in the export, and the author is told.
+	 * segments. Past that, the store decides: `$key` gives the name it files
+	 * a path under, so on a store that ignores case two names that differ only
+	 * in case share a key. Either way one may show in place of the other. The
+	 * story still publishes; the fault is in the export, and the author is
+	 * told.
 	 *
 	 * @param string[] $names Archive entry names, in archive order.
+	 * @param callable $key   Maps a bundle path to the key the store files it under.
 	 * @return array<int, string[]> Each group of two or more names, in archive order.
 	 */
-	public static function collisions( array $names ): array {
+	public static function collisions( array $names, callable $key ): array {
 		$groups = array();
 
 		foreach ( $names as $name ) {
@@ -94,7 +97,7 @@ class Manifest {
 				continue;
 			}
 
-			$groups[ strtolower( self::canonical( $name ) ) ][] = $name;
+			$groups[ $key( self::canonical( $name ) ) ][] = $name;
 		}
 
 		$collisions = array();
@@ -167,33 +170,36 @@ class Manifest {
 	/**
 	 * The entries of `$stored` that `$current` no longer has.
 	 *
-	 * A stored name that folds to a current one is kept. File names are
-	 * case-insensitive on an object store, so a file renamed only in case is
-	 * one file there, and deleting the old name would delete what the copy has
-	 * just written. On a disk the two are two files, and the old one is left
-	 * behind, named by no manifest: an orphan costs storage, where the wrong
-	 * delete costs the story an asset and nothing reads a bundle back to
-	 * notice.
+	 * A stored name is kept when its key matches the key of a current name,
+	 * because the store files both under one name. Deleting the old name
+	 * would delete what the copy has just written. Where the keys differ, the
+	 * old name is a second file and is deleted.
 	 *
-	 * @param array $stored  Manifest of the last successful copy.
-	 * @param array $current Manifest of the copy just made.
+	 * The store decides the key. When it folds where it need not, the old
+	 * file is left behind, named by no manifest: an orphan costs storage.
+	 * When it does not fold where it should, the delete costs the story an
+	 * asset, and nothing reads a bundle back to notice.
+	 *
+	 * @param array    $stored  Manifest of the last successful copy.
+	 * @param array    $current Manifest of the copy just made.
+	 * @param callable $key     Maps a bundle path to the key the store files it under.
 	 * @return array Entries to delete from the bundle directory.
 	 */
-	public static function removed( array $stored, array $current ): array {
+	public static function removed( array $stored, array $current, callable $key ): array {
 		$gone = array_diff_key( $stored, $current );
 
 		if ( empty( $gone ) ) {
 			return $gone;
 		}
 
-		$folded = array();
+		$kept = array();
 
 		foreach ( array_keys( $current ) as $name ) {
-			$folded[ strtolower( $name ) ] = true;
+			$kept[ $key( (string) $name ) ] = true;
 		}
 
 		foreach ( array_keys( $gone ) as $name ) {
-			if ( isset( $folded[ strtolower( $name ) ] ) ) {
+			if ( isset( $kept[ $key( (string) $name ) ] ) ) {
 				unset( $gone[ $name ] );
 			}
 		}

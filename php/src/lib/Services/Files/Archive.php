@@ -40,11 +40,11 @@ class Archive {
 	private $manifest;
 
 	/**
-	 * Entry names that can be one file on some host, in groups.
+	 * Every entry name, in archive order.
 	 *
-	 * @var array<int, string[]>
+	 * @var array<int, string>
 	 */
-	private $collisions;
+	private $names;
 
 	/**
 	 * The story documents, by bundle path.
@@ -61,12 +61,11 @@ class Archive {
 	 * @param array       $manifest Index of the archive.
 	 */
 	private function __construct( ZipArchive $zip, string $path, array $manifest ) {
-		$this->zip        = $zip;
-		$this->path       = $path;
-		$this->manifest   = $manifest;
-		$names            = self::names( $zip );
-		$this->collisions = Manifest::collisions( $names );
-		$this->documents  = self::documents( $zip, $names );
+		$this->zip       = $zip;
+		$this->path      = $path;
+		$this->manifest  = $manifest;
+		$this->names     = self::read_names( $zip );
+		$this->documents = self::documents( $zip, $this->names );
 	}
 
 	/**
@@ -107,12 +106,14 @@ class Archive {
 	}
 
 	/**
-	 * Entry names that can be one file on some host, from `Manifest::collisions()`.
+	 * Every entry name, in archive order, directory entries included.
 	 *
-	 * @return array<int, string[]>
+	 * Read while the handle is open, so it still answers after `unpack_to()`.
+	 *
+	 * @return array<int, string> Entry name by index.
 	 */
-	public function collisions(): array {
-		return $this->collisions;
+	public function names(): array {
+		return $this->names;
 	}
 
 	/**
@@ -167,7 +168,7 @@ class Archive {
 	 * @param \ZipArchive $zip Open archive.
 	 * @return array<int, string> Entry name by index.
 	 */
-	private static function names( ZipArchive $zip ): array {
+	private static function read_names( ZipArchive $zip ): array {
 		$names = array();
 
 		$count = $zip->count();

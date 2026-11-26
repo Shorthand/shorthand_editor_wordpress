@@ -197,7 +197,8 @@ committed, and removed by a publish with nothing to warn of. A failed publish
 leaves it alone.
 
 Today the one code is `collision`. Its message names each group of entry names
-that can be one file, joined by ` and ` within a group and `; ` between groups.
+that are one file in the store, joined by ` and ` within a group and `; `
+between groups.
 Its data is the groups, from `Shorthand\Services\Files\Manifest::collisions()`.
 
 ```php

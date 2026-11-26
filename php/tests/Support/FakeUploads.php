@@ -13,6 +13,10 @@ use Shorthand\Services\Files\Uploads;
  * cannot be enumerated, `make_dir()` reports success without creating
  * anything, and every write and delete is a round trip that is counted here.
  *
+ * Keys fold case by default, as `WpUploads` does. Construct it with
+ * `$folds` false to stand in for a store that keeps case. Objects are held
+ * under the exact path either way.
+ *
  * The staging directory is untouched by this class, because it is local on
  * every host.
  */
@@ -42,6 +46,16 @@ final class FakeUploads implements Uploads {
 
 	/** @var bool */
 	private $make_dir_fails = false;
+
+	/** @var bool */
+	private $folds;
+
+	/**
+	 * @param bool $folds Whether `key()` folds case, as a store that ignores case does.
+	 */
+	public function __construct( bool $folds = true ) {
+		$this->folds = $folds;
+	}
 
 	/**
 	 * @return bool|\WP_Error
@@ -93,6 +107,10 @@ final class FakeUploads implements Uploads {
 		++$this->make_dir_calls;
 
 		return ! $this->make_dir_fails;
+	}
+
+	public function key( string $path ): string {
+		return $this->folds ? strtolower( $path ) : $path;
 	}
 
 	/**

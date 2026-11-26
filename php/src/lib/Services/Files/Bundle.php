@@ -6,6 +6,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use Closure;
 use WP_Error;
 
 /**
@@ -129,7 +130,7 @@ class Bundle {
 	 * only files whose size or CRC32 differ from the stored manifest are
 	 * written; and files that left the story are deleted.
 	 *
-	 * Entry names that can be one file on some host do not stop the publish.
+	 * Entry names that are one file in this store do not stop the publish.
 	 * They are returned as `collisions`, for the author to be told.
 	 *
 	 * @param string $nonce  Request nonce identifying the download.
@@ -247,7 +248,8 @@ class Bundle {
 
 		$manifest = $archive->manifest();
 		$stored   = $this->manifest();
-		$copied   = $this->copy( $unpacked, $manifest, $stored );
+		$key      = Closure::fromCallable( array( $this, 'key' ) );
+		$copied   = $this->copy( $unpacked, $manifest, $stored, $key );
 
 		if ( is_wp_error( $copied ) ) {
 			$written = $copied->get_error_data( 'partial_manifest' );
@@ -260,7 +262,7 @@ class Bundle {
 			return $copied;
 		}
 
-		$this->prune( Manifest::removed( $stored, $copied ) );
+		$this->prune( Manifest::removed( $stored, $copied, $key ) );
 
 		return array(
 			'head'         => $archive->document( 'head.html' ),
@@ -268,7 +270,7 @@ class Bundle {
 			'head_path'    => $this->path() . '/head.html',
 			'article_path' => $this->path() . '/article.html',
 			'manifest'     => $copied,
-			'collisions'   => $archive->collisions(),
+			'collisions'   => Manifest::collisions( $archive->names(), $key ),
 		);
 	}
 
@@ -279,16 +281,17 @@ class Bundle {
 	 * unchanged when its name, size and CRC32 all match the stored entry, and
 	 * `trusted()` has not dropped that entry.
 	 *
-	 * @param string $source_dir Unpacked tree in the staging directory.
-	 * @param array  $manifest   The tree to copy: bundle path to size and CRC32.
-	 * @param array  $stored     Manifest of the last successful publish.
+	 * @param string   $source_dir Unpacked tree in the staging directory.
+	 * @param array    $manifest   The tree to copy: bundle path to size and CRC32.
+	 * @param array    $stored     Manifest of the last successful publish.
+	 * @param callable $key        Maps a bundle path to the key the store files it under.
 	 * @return array|\WP_Error The bundle as it now stands, or an error.
 	 */
-	private function copy( string $source_dir, array $manifest, array $stored ) {
+	private function copy( string $source_dir, array $manifest, array $stored, callable $key ) {
 		$bundle_path = $this->path();
 		$made        = array();
 		$written     = array();
-		$stored      = self::trusted( $stored, $manifest );
+		$stored      = self::trusted( $stored, $manifest, $key );
 
 		foreach ( $manifest as $name => $entry ) {
 			if ( $this->is_unchanged( $stored, $name, $entry ) ) {
@@ -353,6 +356,18 @@ class Bundle {
 	}
 
 	/**
+	 * The key the store files a bundle file under.
+	 *
+	 * The store, not this class, decides which names are one file. See
+	 * `Uploads::key()`.
+	 *
+	 * @param string $name Path of the file within the bundle.
+	 */
+	private function key( string $name ): string {
+		return $this->uploads->key( $this->path() . '/' . $name );
+	}
+
+	/**
 	 * Reports whether an unpacked file matches the entry stored for it.
 	 *
 	 * @param array                      $stored Manifest of the last successful publish.
@@ -375,17 +390,18 @@ class Bundle {
 	/**
 	 * The stored entries a skip can rely on.
 	 *
-	 * Names that differ only in case are one file on a host that ignores case,
-	 * and that file holds whichever name was written last. Once the archive
-	 * drops a name from such a group, the content left under the others is not
-	 * known, so their entries are dropped and the names are written again.
+	 * Names that share a key are one file in the store, and that file holds
+	 * whichever name was written last. Once the archive drops a name from such
+	 * a group, the content left under the others is not known, so their
+	 * entries are dropped and the names are written again.
 	 *
-	 * @param array $stored   Manifest of the last successful publish.
-	 * @param array $manifest The tree about to be copied.
+	 * @param array    $stored   Manifest of the last successful publish.
+	 * @param array    $manifest The tree about to be copied.
+	 * @param callable $key      Maps a bundle path to the key the store files it under.
 	 * @return array The stored manifest, less any group the archive broke up.
 	 */
-	private static function trusted( array $stored, array $manifest ): array {
-		foreach ( Manifest::collisions( array_keys( $stored ) ) as $group ) {
+	private static function trusted( array $stored, array $manifest, callable $key ): array {
+		foreach ( Manifest::collisions( array_keys( $stored ), $key ) as $group ) {
 			$names = array_flip( $group );
 
 			if ( count( array_intersect_key( $manifest, $names ) ) < count( $group ) ) {

@@ -286,7 +286,7 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 	}
 
 	/**
-	 * The host folds case, so the old name and the new one are one file there.
+	 * The store folds case, so the old name and the new one are one file there.
 	 * Pruning the old name would delete what the copy has just written.
 	 */
 	public function test_a_file_renamed_only_in_case_is_not_pruned(): void {
@@ -309,6 +309,38 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 
 		$this->assertSame( 0, $this->uploads->deletes() );
 		$this->assertContains( self::BUNDLE . '/assets/media/Photo.JPG', array_keys( $this->bundle_objects() ) );
+	}
+
+	/**
+	 * A store that keeps case holds the old name as a second file, so the
+	 * rename writes the new name and deletes the old one.
+	 */
+	public function test_a_file_renamed_only_in_case_is_pruned_where_the_store_keeps_case(): void {
+		$this->uploads = new FakeUploads( false );
+
+		$this->publish(
+			'pull1',
+			array(
+				'article.html'           => 'article',
+				'assets/media/Photo.JPG' => 'binary',
+			)
+		);
+		$this->uploads->reset_counts();
+
+		$this->publish(
+			'pull2',
+			array(
+				'article.html'           => 'article',
+				'assets/media/photo.jpg' => 'binary',
+			)
+		);
+
+		$this->assertSame( 1, $this->uploads->writes() );
+		$this->assertSame( 1, $this->uploads->deletes() );
+		$this->assertSame(
+			array( self::BUNDLE . '/article.html', self::BUNDLE . '/assets/media/photo.jpg' ),
+			array_keys( $this->bundle_objects() )
+		);
 	}
 
 	/**
@@ -578,7 +610,28 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 	}
 
 	/**
-	 * On a host that folds case, two names that collide are one file, holding
+	 * On a store that keeps case, two names that differ only in case are two
+	 * files, so the author is not warned.
+	 */
+	public function test_names_that_differ_only_in_case_are_no_collision_where_the_store_keeps_case(): void {
+		$this->uploads = new FakeUploads( false );
+
+		$result = $this->publish(
+			'pull1',
+			array(
+				'article.html'           => 'article',
+				'assets/media/Photo.JPG' => 'first',
+				'assets/media/photo.jpg' => 'second',
+			)
+		);
+
+		$this->assertNull( $result );
+		$this->assertSame( 3, $this->uploads->writes() );
+		$this->assertNull( $this->make_post_api()->get_story_update_warning( 7 ) );
+	}
+
+	/**
+	 * On a store that folds case, two names that collide are one file, holding
 	 * whichever was written last. Once the export drops one of them, the
 	 * other is written again rather than trusted to be unchanged.
 	 */

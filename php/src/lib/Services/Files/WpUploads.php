@@ -114,6 +114,22 @@ class WpUploads implements Uploads {
 	}
 
 	/**
+	 * The name the uploads directory files a path under: the path in lower case.
+	 *
+	 * This class never asks which host it is on, so it cannot know whether
+	 * the store keeps case. Folding is the safe guess. Folding on a store that
+	 * keeps case leaves an orphan after a rename that changes only case. Not
+	 * folding on a store that ignores case deletes the file the rename just
+	 * wrote, and the story loses an asset without a word.
+	 *
+	 * @param string $path Absolute path in uploads.
+	 * @return string The path, folded to lower case.
+	 */
+	public function key( string $path ): string {
+		return strtolower( $path );
+	}
+
+	/**
 	 * Reports whether the write that just failed was refused for exceeding the cap.
 	 *
 	 * WordPress VIP permits a fixed number of modifications to any one path

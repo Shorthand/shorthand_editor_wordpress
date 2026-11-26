@@ -9,7 +9,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * The uploads directory, as the story publish pipeline is allowed to use it.
  *
- * Four operations, and no way to ask what is there. That is the whole point:
+ * Five operations, and no way to ask what is there. That is the whole point:
  * on WordPress VIP the uploads directory is an object store behind a stream
  * wrapper, where nothing can be listed and every call is an HTTP round trip.
  * A surface that cannot enumerate behaves the same on every host, so there is
@@ -24,6 +24,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  *   is still there, and no caller stops on one.
  * - `make_dir()` may do nothing at all. An object store has no directories;
  *   the slashes in a key only imply them.
+ * - `key()` says which paths are one file. The store decides this, because
+ *   some stores ignore case and some do not.
  *
  * This is also a public contract: a sidecar plugin returns its own
  * implementation from the `theshed_uploads` filter to redirect, mirror, or
@@ -78,4 +80,16 @@ interface Uploads {
 	 * @param string $path Absolute path in uploads.
 	 */
 	public function make_dir( string $path ): bool;
+
+	/**
+	 * The name this store files `$path` under.
+	 *
+	 * Two paths with one key are one file. A store that ignores case gives
+	 * `Photo.JPG` and `photo.jpg` one key; a store that keeps case gives them
+	 * two. Nothing is read or written.
+	 *
+	 * @param string $path Absolute path in uploads.
+	 * @return string The key of the file `$path` names.
+	 */
+	public function key( string $path ): string;
 }

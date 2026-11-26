@@ -108,11 +108,11 @@ final class ManifestTest extends WordPressTestCase {
 			),
 		);
 
-		$this->assertSame( array( 'assets/media/old.jpg' ), array_keys( Manifest::removed( $stored, $current ) ) );
+		$this->assertSame( array( 'assets/media/old.jpg' ), array_keys( Manifest::removed( $stored, $current, 'strtolower' ) ) );
 	}
 
 	/**
-	 * The host folds case, so deleting the old name would delete the file the
+	 * The store folds case, so deleting the old name would delete the file the
 	 * new name was just written to.
 	 */
 	public function test_a_name_that_only_changed_case_is_kept(): void {
@@ -133,7 +133,28 @@ final class ManifestTest extends WordPressTestCase {
 			),
 		);
 
-		$this->assertSame( array( 'assets/media/gone.jpg' ), array_keys( Manifest::removed( $stored, $current ) ) );
+		$this->assertSame( array( 'assets/media/gone.jpg' ), array_keys( Manifest::removed( $stored, $current, 'strtolower' ) ) );
+	}
+
+	/**
+	 * A store that keeps case holds the old name as a second file, so the old
+	 * name is removed.
+	 */
+	public function test_a_name_that_only_changed_case_is_removed_where_the_store_keeps_case(): void {
+		$stored  = array(
+			'assets/media/Photo.JPG' => array(
+				'size' => 6,
+				'crc'  => 2,
+			),
+		);
+		$current = array(
+			'assets/media/photo.jpg' => array(
+				'size' => 6,
+				'crc'  => 2,
+			),
+		);
+
+		$this->assertSame( array( 'assets/media/Photo.JPG' ), array_keys( Manifest::removed( $stored, $current, self::same() ) ) );
 	}
 
 	/**
@@ -346,8 +367,8 @@ final class ManifestTest extends WordPressTestCase {
 	}
 
 	/**
-	 * Two names that differ only in case are two files on a disk, so both are
-	 * kept. On an object store they are one; `collisions()` reports them.
+	 * Two names that differ only in case are two files on some stores, so both
+	 * are kept. Where the store makes them one, `collisions()` reports them.
 	 */
 	public function test_two_entries_that_differ_only_in_case_are_both_kept(): void {
 		$zip = $this->open_archive(
@@ -383,8 +404,22 @@ final class ManifestTest extends WordPressTestCase {
 					'assets/theme.css',
 					'assets/abc/x.jpg',
 					'assets/./theme.css',
-				)
+				),
+				'strtolower'
 			)
+		);
+	}
+
+	/**
+	 * On a store that keeps case, only `.` and empty segments make two names
+	 * one file.
+	 */
+	public function test_names_that_differ_in_case_are_no_collision_where_the_store_keeps_case(): void {
+		$this->assertSame(
+			array(
+				array( 'a/b.jpg', 'a/./b.jpg' ),
+			),
+			Manifest::collisions( array( 'a/b.jpg', 'A/b.jpg', 'a/./b.jpg' ), self::same() )
 		);
 	}
 
@@ -395,7 +430,7 @@ final class ManifestTest extends WordPressTestCase {
 	public function test_distinct_files_are_no_collision(): void {
 		$this->assertSame(
 			array(),
-			Manifest::collisions( array( 'Assets/', 'assets/', 'Assets/x.jpg', 'assets/y.jpg', 'article.html' ) )
+			Manifest::collisions( array( 'Assets/', 'assets/', 'Assets/x.jpg', 'assets/y.jpg', 'article.html' ), 'strtolower' )
 		);
 	}
 
@@ -447,5 +482,14 @@ final class ManifestTest extends WordPressTestCase {
 		$zip->open( $path );
 
 		return $zip;
+	}
+
+	/**
+	 * A key for a store that keeps case: the path itself.
+	 */
+	private static function same(): callable {
+		return static function ( string $path ): string {
+			return $path;
+		};
 	}
 }

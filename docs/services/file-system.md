@@ -1,7 +1,7 @@
 ---
 title: File system service
 purpose: How the plugin writes story files into the WordPress uploads directory on any host, disk or object store.
-updated: 2026-10-28
+updated: 2026-11-26
 ---
 
 # File system service
@@ -24,7 +24,7 @@ Source: `php/src/lib/Services/Files/`.
 
 | Class | Role |
 | --- | --- |
-| `Shorthand\Services\Files\Uploads` | The interface: `write()`, `read_into()`, `delete()`, `make_dir()` |
+| `Shorthand\Services\Files\Uploads` | The interface: `write()`, `read_into()`, `delete()`, `make_dir()`, `key()` |
 | `Shorthand\Services\Files\WpUploads` | The only implementation, over `WP_Filesystem` |
 | `Shorthand\Services\Files\FileSystem` | Boots `WP_Filesystem` once, and nothing else |
 | `Shorthand\Services\Files\BundleStore` | Opens a bundle for a post, validating the story ID |
@@ -34,9 +34,9 @@ Source: `php/src/lib/Services/Files/`.
 | `Shorthand\Services\Files\Archive` | A story ZIP: index, documents, unpack |
 | `Shorthand\Services\Files\Manifest` | The name, size, and CRC32 of every bundle file |
 
-## The four operations
+## The five operations
 
-`Uploads` offers four calls and no way to ask what is present.
+`Uploads` offers five calls and no way to ask what is present.
 
 | Call | Contract |
 | --- | --- |
@@ -44,6 +44,7 @@ Source: `php/src/lib/Services/Files/`.
 | `read_into( $path, $local_path )` | Appends a file held in uploads to a local file |
 | `delete( $path )` | Removes one named file |
 | `make_dir( $path )` | Creates a directory and its parents, or reports success without acting |
+| `key( $path )` | The name the store files `$path` under. Two paths with one key are one file. Touches no file |
 
 `read_into()` is the only read, and downloaded chunks are the only thing it
 reads. Nothing else in the plugin reads a file back out of uploads.
@@ -176,17 +177,20 @@ plain name.
 
 ## Entry names that share a file
 
-Two entry names in one archive can land on one file, and that does not stop
-the publish. `assets/./theme.css` and `assets/theme.css` are one path on every
-host. `assets/media/Photo.JPG` and `assets/media/photo.jpg` are two files on a
-disk and one on an object store.
+The store decides which entry names are one file, through `Uploads::key()`.
+`WpUploads` folds case, so `assets/media/Photo.JPG` and
+`assets/media/photo.jpg` are one file. A sidecar may return its own key, and
+on a store that keeps case they are two files. `assets/./theme.css` and
+`assets/theme.css` are one file on every store, because both land at one
+path.
 
-The fault is in the export, and the Shorthand publishing service is where it
-is fixed. The plugin publishes what the archive holds and tells the author:
+Shorthand archives are presumed never to hold two names for one file. If one
+does, the publish goes on, because the fault is in the export. The plugin
+publishes what the archive holds and tells the author:
 
-1. `Manifest::collisions()` groups the archive's file names by plain name,
-   lowercased, and returns each group of two or more. `Archive::open()`
-   records the groups, and `Bundle::publish()` returns them as `collisions`.
+1. `Bundle::publish()` reads the entry names from `Archive::names()`, and
+   `Manifest::collisions()` groups them by the key of their plain name.
+   `Bundle::publish()` returns each group of two or more as `collisions`.
 2. `Shorthand\Services\PostAPI::publish_story_bundle()` stores the groups in
    the `story_update_warning` post meta key after the manifest is committed,
    as a `WP_Error` with code `collision`. A publish with no collisions removes
@@ -194,15 +198,18 @@ is fixed. The plugin publishes what the archive holds and tells the author:
 3. The editor toolbar shows a notice while the warning stands, and names the
    files in its tooltip. A publish error or a publish in progress hides it.
 
-Names that differ only in case are not rewritten while they collide. The
-manifest keeps both, with two CRC32 values. On an object store the host keeps
-one file, holding whichever was written last, so one name may show the other's
-content while the collision stands.
+Names that share a key are not rewritten while they collide. The manifest
+keeps both, with two CRC32 values. The store keeps one file, holding whichever
+was written last, so one name may show the other's content while the
+collision stands.
 
 Once an export drops a name from such a group, `Bundle::trusted()` drops the
 whole group from the stored manifest before the copy. The names left in the
 archive are then written again, even when their size and CRC32 match, so the
-one file on an object store holds their content.
+one file holds their content.
+
+The warning and `Bundle::trusted()` stay as a guard. On a store that keeps
+case, they fire only for names that differ by `.` or empty segments.
 
 ## Sidecar plugins
 
@@ -213,7 +220,7 @@ things; nothing else crosses the boundary.
 
 | Item | Owner | Shape |
 | --- | --- | --- |
-| `Shorthand\Services\Files\Uploads` | This plugin | Interface, four methods. Public from 1.0.12: a change to a signature is a breaking change to the sidecar and needs a major version note here |
+| `Shorthand\Services\Files\Uploads` | This plugin | Interface, five methods. Public from 1.0.12: a change to a signature, or a new method, is a breaking change to the sidecar and needs a major version note here |
 | `theshed_uploads` | This plugin | Filter, applied once in `Dependencies::get_post_api()`. Receives the default `WpUploads`; must return an `Uploads` |
 | `theshed_get_story_url` | This plugin | Filter, already applied in `Bundle::url()`. Receives the local bundle URL; returns the URL a browser should use |
 
@@ -247,8 +254,11 @@ Rules that follow:
 
 ## Object store constraints
 
-Observed on WordPress VIP, where uploads are an object store behind a PHP
-stream wrapper. These shape every decision above.
+Observed on one host, WordPress VIP, where uploads are an object store behind
+a PHP stream wrapper. These shape every decision above. Another object store
+may differ. Case is one example: a store with case-sensitive keys keeps
+`Photo.JPG` and `photo.jpg` as two objects. That is why the store states its
+own rule through `Uploads::key()`.
 
 | Operation | Behaviour |
 | --- | --- |
@@ -259,42 +269,53 @@ stream wrapper. These shape every decision above.
 | `rename()` | Implemented as copy then delete |
 | `ZipArchive::extractTo()` | Uses native syscalls; ignores the stream wrapper |
 | One path, more than 2000 modifications | Refused |
-| File names | Case-insensitive |
+| File names | Case-insensitive on this host |
 
 Reference: https://docs.wpvip.com/vip-file-system/media-uploads/
 
 ## Case and the manifest
 
-Case reaches very little of a path. A bundle lives at
+The store decides whether case makes two names two files. `Uploads::key()`
+states the rule. `WpUploads::key()` folds case, because it cannot know the
+host, and folding is the safe default. A sidecar that writes to a store that
+keeps case may return the path unchanged. A sidecar that writes to more than
+one store folds when any of them ignores case, because `delete()` runs on
+every store.
+
+Files are stored under the exact names they have in the archive. `head.html`
+and `article.html` already hold URLs with those names, so no file is renamed.
+Shorthand archives are presumed never to hold two names with one key, so case
+matters across publishes: one name in the stored manifest, one in the
+manifest of the publish now running.
+
+`Bundle::is_unchanged()` is a keyed lookup on exact names, which is safe on
+every store. A file renamed only in case, `assets/media/Photo.JPG` to
+`assets/media/photo.jpg`, is written under the new name, and the old name then
+reads as departed.
+
+`Manifest::removed()` keeps a stored name whose key matches the key of a name
+in the new manifest. On a store that folds, the prune therefore never deletes
+what the copy has just written. On a store that keeps case, the keys differ,
+and the old file is deleted.
+
+Wrongly folding costs an orphan: the old file stays, named by no manifest.
+Wrongly not folding costs the story an asset, silently: a bundle is never read
+back, and the next publish finds the name in the manifest with a matching size
+and CRC32 and skips the write, so the file does not come back.
+
+## Case in bundle paths
+
+Case reaches no part of a bundle path above the file names. A bundle lives at
 `shorthand/{post_id}/{story_id}`: `{post_id}` is digits, and `{story_id}` is
 written once, by `Shorthand\Services\PostAPI::connect_story()`, which creates
-the post it links. Two posts therefore cannot fold onto one bundle, however
-their story IDs are cased. The download nonce is `wp_rand( 10000, 99999 )`, so
-the `.part` chunks beside the bundle carry no case either.
-
-Two file names inside one archive can fold to one. Such an archive publishes,
-and the author is warned. See the section "Entry names that share a file" in
-`docs/services/file-system.md`.
-
-What case-insensitivity can still merge is two file names across publishes:
-one in the stored manifest, one in the manifest of the publish now running.
-`Bundle::is_unchanged()` is a keyed lookup and `Manifest::removed()` is an
-`array_diff_key()`, both case-sensitive. A file renamed only in case —
-`assets/media/Photo.JPG` to `assets/media/photo.jpg` — is written under the new
-name, and the old name then reads as departed.
-
-`Manifest::removed()` keeps a stored name that folds to a name in the new
-manifest, so the prune never deletes what the copy has just written. On a disk
-the two names are two files and the old one survives, named by no manifest.
-That orphan costs storage. The delete it replaces costs the story an asset,
-silently: a bundle is never read back, and the next publish finds the name in
-the manifest with a matching size and CRC32 and skips the write, so the file
-does not come back.
+the post it links. Two posts therefore cannot share one bundle, however their
+story IDs are cased. The download nonce is `wp_rand( 10000, 99999 )`, so the
+`.part` chunks beside the bundle carry no case either.
 
 `Shorthand\Services\StoryId` declines `sanitize_key()` because it lowercases,
 "which would merge two story IDs differing only in case". That is an argument
-about the identifier — the value in post meta and in calls to the Shorthand API
-— not about uploads, where case is not a distinction the host keeps.
+about the identifier, the value in post meta and in calls to the Shorthand
+API. It is not about uploads, where the store decides.
 
 ## Reporting a refused write
 
@@ -344,7 +365,8 @@ Sources:
 object store: keys and bytes, no directories, and counters for writes, deletes
 and `make_dir()` calls. `fail_writes( $error, $after )` makes every write after
 the first `$after` return a given `WP_Error`, which is how a partial copy is
-staged.
+staged. Its `key()` folds case, as `WpUploads::key()` does.
+`new FakeUploads( false )` stands in for a store that keeps case.
 
 `Shorthand\Tests` boots no WordPress. `php/tests/bootstrap.php` stubs what the
 file system path needs, including `tests_wp_set_filesystem_available()` for a

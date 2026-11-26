@@ -77,6 +77,37 @@ final class ArchiveTest extends WordPressTestCase {
 		$this->assertSame( 0, $this->getPrivateProperty( $archive, 'zip' )->numFiles, 'The archive is still open.' );
 	}
 
+	/**
+	 * `Bundle::publish()` groups the names by the store's key, so they come
+	 * as the archive holds them: in order, unresolved, directories included.
+	 */
+	public function test_names_are_every_entry_in_archive_order(): void {
+		$path = $this->temp_root . '/archive.zip';
+
+		$zip = new ZipArchive();
+		$zip->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE );
+		$zip->addFromString( 'b.css', 'b' );
+		$zip->addEmptyDir( 'assets' );
+		$zip->addFromString( './a.css', 'a' );
+		$zip->close();
+
+		$archive = Archive::open( $path );
+		$this->assertInstanceOf( Archive::class, $archive );
+
+		$this->assertSame( array( 'b.css', 'assets/', './a.css' ), $archive->names() );
+	}
+
+	/**
+	 * The names are read while the handle is open, and the publish asks for
+	 * them after the unpack has closed it.
+	 */
+	public function test_names_still_answer_after_unpacking(): void {
+		$archive = $this->open_archive();
+
+		$this->assertTrue( $archive->unpack_to( $this->temp_root . '/unpacked' ) );
+		$this->assertSame( array( 'article.html' ), $archive->names() );
+	}
+
 	private function open_archive(): Archive {
 		$path = $this->temp_root . '/archive.zip';
 
