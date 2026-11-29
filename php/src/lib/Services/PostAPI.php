@@ -528,12 +528,12 @@ class PostAPI {
 		$payload = json_decode( $body );
 
 		if ( 202 === $status_code ) {
-			/* A step that lost the pull must not write its 0% over the newer pull's progress. */
+			/* A step that lost the pull must not write its 10% over the newer pull's progress. */
 			if ( ! $this->owns_pull() ) {
 				return $this->get_superseded_error();
 			}
 
-			$this->set_story_update_progress( $args->post_id, new StorySyncProgress( 0, __( 'Waiting for Shorthand to prepare the story', 'the-shorthand-editor' ) ) );
+			$this->set_story_update_progress( $args->post_id, new StorySyncProgress( 10, __( 'Waiting for Shorthand to prepare the story', 'the-shorthand-editor' ) ) );
 			return new WP_Error( 'retry', 'File download not ready.', 5 ); /* 5 second retry */
 		}
 
@@ -847,7 +847,7 @@ class PostAPI {
 		/* A step the host kills keeps its parts; the watch resumes from here. */
 		$this->set_story_update_task( $args->post_id, wp_json_encode( $args ) );
 
-		$progress = $args->get_progress_percent( 90 );
+		$progress = $args->get_progress_percent( 10, 50 );
 
 		$this->set_story_update_progress( $args->post_id, new StorySyncProgress( $progress, 'Saving story to WordPress' ) );
 
@@ -1252,7 +1252,7 @@ class PostAPI {
 			$chunk_paths[] = $this->get_download_chunk_file_path( $idx, $args->storage_path );
 		}
 
-		$this->record_heartbeat( $args->post_id, 90, __( 'Assembling the story download', 'the-shorthand-editor' ) );
+		$this->record_heartbeat( $args->post_id, 60, __( 'Assembling the story download', 'the-shorthand-editor' ) );
 
 		if ( ! $this->owns_pull() ) {
 			$this->file_system->delete_temp_dir( $staging_path );
@@ -1264,7 +1264,7 @@ class PostAPI {
 			return new WP_Error( 'file', 'Failed to assemble story download.', $zip_file_path );
 		}
 
-		$this->record_heartbeat( $args->post_id, 92, __( 'Unpacking the story', 'the-shorthand-editor' ) );
+		$this->record_heartbeat( $args->post_id, 80, __( 'Unpacking the story', 'the-shorthand-editor' ) );
 
 		$story = $this->owns_pull()
 			? $this->extract_story_content( $zip_file_path, $args->post_id, $args->story_id, $staging_path, $args->request_nonce )
@@ -1560,7 +1560,7 @@ class PostAPI {
 				$manifest = BundleManifest::relocate_documents( $manifest, $docs_dir );
 			}
 
-			$this->record_heartbeat( $post_id, 95, __( 'Copying the story files', 'the-shorthand-editor' ) );
+			$this->record_heartbeat( $post_id, 100, __( 'Copying the story files', 'the-shorthand-editor' ) );
 
 			/* Asked before each file, so a long copy keeps the step lock, and a step that lost it stops. */
 			$copied = $this->file_system->copy_tree(

@@ -153,7 +153,20 @@ final class StoryUpdateTaskTest extends WordPressTestCase {
 		$task->size  = 10;
 		$task->start = 15;
 
-		$this->assertSame( 90, $task->get_progress_percent( 90 ) );
+		$this->assertSame( 50, $task->get_progress_percent( 10, 50 ) );
+	}
+
+	public function test_get_progress_percent_scales_between_the_limits(): void {
+		$task       = $this->make_task();
+		$task->size = 100;
+
+		$this->assertSame( 10, $task->get_progress_percent( 10, 50 ) );
+
+		$task->start = 50;
+		$this->assertSame( 30, $task->get_progress_percent( 10, 50 ) );
+
+		$task->start = 100;
+		$this->assertSame( 50, $task->get_progress_percent( 10, 50 ) );
 	}
 
 	public function test_is_download_complete_requires_download_progress_to_have_started(): void {

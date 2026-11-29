@@ -221,8 +221,16 @@ class StoryUpdateTask {
 		$this->start = $this->end;
 	}
 
-	public function get_progress_percent( int $cap = 90 ): int {
-		return min( $cap, (int) round( ( $cap * $this->start ) / max( $this->size, 1 ) ) );
+	/**
+	 * Download progress, scaled from `$from` (nothing downloaded) to `$to` (all downloaded).
+	 *
+	 * @param int $from Percent shown before the first part.
+	 * @param int $to   Percent shown once every part has landed.
+	 */
+	public function get_progress_percent( int $from, int $to ): int {
+		$done = min( 1, $this->start / max( $this->size, 1 ) );
+
+		return (int) round( $from + ( $to - $from ) * $done );
 	}
 
 	public static function from_json( string $json ): ?\Shorthand\Services\StoryUpdateTask {
