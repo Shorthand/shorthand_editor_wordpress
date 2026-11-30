@@ -294,7 +294,7 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 			'pull1',
 			array(
 				'article.html'           => 'article',
-				'assets/media/Photo.JPG' => 'binary',
+				'assets/media/Photo.JPG' => 'old',
 			)
 		);
 		$this->uploads->reset_counts();
@@ -303,12 +303,18 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 			'pull2',
 			array(
 				'article.html'           => 'article',
-				'assets/media/photo.jpg' => 'binary',
+				'assets/media/photo.jpg' => 'new',
 			)
 		);
 
 		$this->assertSame( 0, $this->uploads->deletes() );
-		$this->assertContains( self::BUNDLE . '/assets/media/Photo.JPG', array_keys( $this->bundle_objects() ) );
+		$this->assertSame(
+			array(
+				self::BUNDLE . '/article.html'           => 'article',
+				self::BUNDLE . '/assets/media/Photo.JPG' => 'new',
+			),
+			$this->bundle_objects()
+		);
 	}
 
 	/**
@@ -640,13 +646,6 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 			'pull1',
 			array(
 				'article.html' => 'article',
-				'a.css'        => 'lower',
-			)
-		);
-		$this->publish(
-			'pull2',
-			array(
-				'article.html' => 'article',
 				'A.css'        => 'upper',
 				'a.css'        => 'lower',
 			)
@@ -654,15 +653,21 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 		$this->uploads->reset_counts();
 
 		$this->publish(
-			'pull3',
+			'pull2',
 			array(
 				'article.html' => 'article',
-				'a.css'        => 'lower',
+				'A.css'        => 'upper',
 			)
 		);
 
 		$this->assertSame( 1, $this->uploads->writes() );
-		$this->assertSame( 'lower', $this->bundle_objects()[ self::BUNDLE . '/a.css' ] );
+		$this->assertSame(
+			array(
+				self::BUNDLE . '/A.css'        => 'upper',
+				self::BUNDLE . '/article.html' => 'article',
+			),
+			$this->bundle_objects()
+		);
 	}
 
 	/**

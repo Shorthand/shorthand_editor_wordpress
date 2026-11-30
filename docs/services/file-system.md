@@ -429,8 +429,10 @@ Sources:
 object store: keys and bytes, no directories, and counters for writes, deletes
 and `make_dir()` calls. `fail_writes( $error, $after )` makes every write after
 the first `$after` return a given `WP_Error`, which is how a partial copy is
-staged. Its `key()` folds case, as `WpUploads::key()` does.
-`new FakeUploads( false )` stands in for a store that keeps case.
+staged. Its `key()` folds case, as `WpUploads::key()` does, and two paths
+with one key are one object, so a write under one name replaces the bytes a
+write under the other left. The object keeps the path it was first written
+under. `new FakeUploads( false )` stands in for a store that keeps case.
 
 `Shorthand\Tests` boots no WordPress. `php/tests/bootstrap.php` stubs what the
 file system path needs, including `tests_wp_set_filesystem_available()` for a

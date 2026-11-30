@@ -13,9 +13,10 @@ use Shorthand\Services\Files\Uploads;
  * cannot be enumerated, `make_dir()` reports success without creating
  * anything, and every write and delete is a round trip that is counted here.
  *
- * Keys fold case by default, as `WpUploads` does. Construct it with
- * `$folds` false to stand in for a store that keeps case. Objects are held
- * under the exact path either way.
+ * Keys fold case by default, as `WpUploads` does, and two paths with one key
+ * are one object. The object keeps the path it was first written under, as a
+ * disk that ignores case but keeps it does. Construct it with `$folds` false
+ * to stand in for a store that keeps case.
  *
  * The staging directory is untouched by this class, because it is local on
  * every host.
@@ -23,7 +24,7 @@ use Shorthand\Services\Files\Uploads;
 final class FakeUploads implements Uploads {
 
 	/**
-	 * Object key to file contents.
+	 * Path each object was first written under, to its contents.
 	 *
 	 * @var array<string, string>
 	 */
@@ -74,12 +75,14 @@ final class FakeUploads implements Uploads {
 			return false;
 		}
 
-		$this->objects[ $dest_path ] = $contents;
+		$this->objects[ $this->name( $dest_path ) ] = $contents;
 
 		return true;
 	}
 
 	public function read_into( string $path, string $local_path ): bool {
+		$path = $this->name( $path );
+
 		if ( ! isset( $this->objects[ $path ] ) ) {
 			return false;
 		}
@@ -90,6 +93,8 @@ final class FakeUploads implements Uploads {
 
 	public function delete( string $path ): bool {
 		++$this->deletes;
+
+		$path = $this->name( $path );
 
 		if ( ! isset( $this->objects[ $path ] ) ) {
 			return false;
@@ -134,15 +139,15 @@ final class FakeUploads implements Uploads {
 	/**
 	 * Seeds the store, standing in for a write made by an earlier request.
 	 *
-	 * @param string $path     Object key.
+	 * @param string $path     Path in uploads.
 	 * @param string $contents Contents to store under it.
 	 */
 	public function put( string $path, string $contents ): void {
-		$this->objects[ $path ] = $contents;
+		$this->objects[ $this->name( $path ) ] = $contents;
 	}
 
 	/**
-	 * Object keys, and the contents stored under them.
+	 * Object paths, and the contents stored under them.
 	 *
 	 * @return array<string, string>
 	 */
@@ -168,5 +173,21 @@ final class FakeUploads implements Uploads {
 		$this->writes         = 0;
 		$this->deletes        = 0;
 		$this->make_dir_calls = 0;
+	}
+
+	/**
+	 * The path the object `$path` names is held under.
+	 *
+	 * @param string $path Path in uploads.
+	 * @return string The path of the object with the same key, or `$path` when there is none.
+	 */
+	private function name( string $path ): string {
+		foreach ( array_keys( $this->objects ) as $name ) {
+			if ( $this->key( $name ) === $this->key( $path ) ) {
+				return $name;
+			}
+		}
+
+		return $path;
 	}
 }
