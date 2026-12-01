@@ -1488,6 +1488,39 @@ function tests_wp_deleted_files(): array {
 }
 
 /**
+ * Core's guard, without the `wp_delete_file` filter: the real file must sit
+ * inside the real directory.
+ */
+function wp_delete_file_from_directory( string $file, string $directory ): bool {
+	$real_file      = realpath( $file );
+	$real_directory = realpath( $directory );
+
+	if ( false === $real_file || false === $real_directory || 0 !== strpos( $real_file, $real_directory . '/' ) ) {
+		return false;
+	}
+
+	wp_delete_file( $file );
+
+	return true;
+}
+
+function metadata_exists( string $meta_type, int $object_id, string $meta_key ): bool {
+	return 'post' === $meta_type && isset( $GLOBALS['tests_wp_state']['post_meta'][ $object_id ][ $meta_key ] );
+}
+
+/**
+ * Any `scheme://` path counts as a stream, so the tests' `vip://` and `gs://`
+ * bases stand in for registered wrappers.
+ */
+function wp_is_stream( string $path ): bool {
+	return false !== strpos( $path, '://' );
+}
+
+function wp_normalize_path( string $path ): string {
+	return (string) preg_replace( '|(?<=.)/+|', '/', str_replace( '\\', '/', $path ) );
+}
+
+/**
  * @return null
  */
 function register_post_type( string $post_type, array $args = array() ) {

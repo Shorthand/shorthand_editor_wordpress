@@ -1,0 +1,180 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Shorthand\Tests\Services\Files;
+
+use Shorthand\Services\Files\Bundle;
+use Shorthand\Tests\Support\FakeUploads;
+use Shorthand\Tests\WordPressTestCase;
+
+/**
+ * Deleting a story last published by 1.0.7 or earlier, which kept no manifest.
+ *
+ * These bundles were written to local disk, so each test works in a real
+ * temporary uploads directory.
+ */
+final class LegacyBundleTest extends WordPressTestCase {
+
+	/** @var string */
+	private $base;
+
+	/** @var string */
+	private $outside;
+
+	protected function setUp(): void {
+		parent::setUp();
+
+		$this->base    = sys_get_temp_dir() . '/sh-legacy-' . uniqid();
+		$this->outside = sys_get_temp_dir() . '/sh-outside-' . uniqid();
+
+		mkdir( $this->base );
+		mkdir( $this->outside );
+
+		tests_wp_set_upload_dir( $this->base, 'https://example.test/uploads' );
+	}
+
+	protected function tearDown(): void {
+		$this->remove( $this->base );
+		$this->remove( $this->outside );
+
+		parent::tearDown();
+	}
+
+	public function test_a_story_published_by_1_0_7_is_deleted_with_its_nested_media(): void {
+		$files = $this->write_bundle(
+			array(
+				'article.html',
+				'head.html',
+				'assets/media/photo.jpg',
+				'assets/media/large/photo.jpg',
+			)
+		);
+		update_post_meta( 7, 'story_body', '<article></article>' );
+
+		$this->bundle()->delete();
+
+		$this->assertEqualsCanonicalizing( $files, $this->deleted() );
+	}
+
+	/**
+	 * A link inside the bundle may point anywhere, so neither it nor what it
+	 * points to is deleted.
+	 */
+	public function test_links_in_a_legacy_bundle_are_left_alone(): void {
+		$files = $this->write_bundle( array( 'article.html' ) );
+		update_post_meta( 7, 'story_body', '<article></article>' );
+
+		file_put_contents( $this->outside . '/secret.txt', 'secret' );
+		mkdir( $this->outside . '/dir' );
+		file_put_contents( $this->outside . '/dir/inner.txt', 'inner' );
+		symlink( $this->outside . '/secret.txt', $this->bundle()->path() . '/linked.txt' );
+		symlink( $this->outside . '/dir', $this->bundle()->path() . '/linked-dir' );
+
+		$this->bundle()->delete();
+
+		$this->assertSame( $files, $this->deleted() );
+	}
+
+	/**
+	 * A bundle reached through a link is not this site's own folder.
+	 */
+	public function test_a_legacy_bundle_reached_through_a_link_is_left_alone(): void {
+		mkdir( $this->outside . '/7/aBc123', 0777, true );
+		file_put_contents( $this->outside . '/7/aBc123/article.html', 'article' );
+		mkdir( $this->base . '/shorthand' );
+		symlink( $this->outside . '/7', $this->base . '/shorthand/7' );
+		update_post_meta( 7, 'story_body', '<article></article>' );
+
+		$this->bundle()->delete();
+
+		$this->assertSame( array(), $this->deleted() );
+	}
+
+	/**
+	 * A manifest is the record whenever there is one, so nothing is listed.
+	 */
+	public function test_a_story_with_a_manifest_is_not_listed(): void {
+		$this->write_bundle( array( 'article.html', 'unlisted.css' ) );
+		update_post_meta( 7, 'story_body', '<article></article>' );
+		update_post_meta(
+			7,
+			'story_manifest',
+			array(
+				'article.html' => array(
+					'size' => 7,
+					'crc'  => crc32( 'article' ),
+				),
+			)
+		);
+
+		$this->bundle()->delete();
+
+		$this->assertSame( array(), $this->deleted() );
+	}
+
+	/**
+	 * A post that was never published has no files to find.
+	 */
+	public function test_a_story_never_published_is_not_listed(): void {
+		$this->write_bundle( array( 'article.html' ) );
+
+		$this->bundle()->delete();
+
+		$this->assertSame( array(), $this->deleted() );
+	}
+
+	private function bundle(): Bundle {
+		return new Bundle( new FakeUploads(), 7, 'aBc123' );
+	}
+
+	/**
+	 * Writes files into the bundle directory, as 1.0.7 left them.
+	 *
+	 * @param string[] $names Paths within the bundle.
+	 * @return string[] Real paths of the files written.
+	 */
+	private function write_bundle( array $names ): array {
+		$written = array();
+
+		foreach ( $names as $name ) {
+			$path = $this->bundle()->path() . '/' . $name;
+
+			if ( ! is_dir( dirname( $path ) ) ) {
+				mkdir( dirname( $path ), 0777, true );
+			}
+
+			file_put_contents( $path, 'article' );
+			$written[] = realpath( $path );
+		}
+
+		return $written;
+	}
+
+	/**
+	 * Real paths of the files deleted.
+	 *
+	 * @return string[]
+	 */
+	private function deleted(): array {
+		return array_map( 'realpath', tests_wp_deleted_files() );
+	}
+
+	private function remove( string $path ): void {
+		if ( is_link( $path ) || is_file( $path ) ) {
+			unlink( $path );
+
+			return;
+		}
+
+		if ( ! is_dir( $path ) ) {
+			return;
+		}
+
+		foreach ( array_diff( scandir( $path ), array( '.', '..' ) ) as $name ) {
+			$this->remove( $path . '/' . $name );
+		}
+
+		rmdir( $path );
+	}
+}

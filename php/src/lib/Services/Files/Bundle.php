@@ -230,6 +230,10 @@ class Bundle {
 	 * both. A path that holds none of them only costs a delete that answers
 	 * false.
 	 *
+	 * A story last published by 1.0.7 or earlier has no manifest. Its files
+	 * were written to local disk, so `delete_legacy_files()` finds them
+	 * there.
+	 *
 	 * The `{post_id}` parent is left alone: it cannot be listed, so it cannot
 	 * be known to be empty.
 	 *
@@ -241,6 +245,8 @@ class Bundle {
 	public function delete(): void {
 		$manifest = $this->manifest();
 		$recorded = $this->recorded_path();
+		$legacy   = ! metadata_exists( 'post', $this->post_id, self::MANIFEST_META )
+			&& metadata_exists( 'post', $this->post_id, 'story_body' );
 
 		$this->prune( $manifest, $this->path() );
 
@@ -248,8 +254,60 @@ class Bundle {
 			$this->prune( $manifest, $recorded );
 		}
 
+		if ( $legacy ) {
+			$this->delete_legacy_files();
+		}
+
 		delete_post_meta( $this->post_id, self::MANIFEST_META );
 		delete_post_meta( $this->post_id, self::STORE_META );
+	}
+
+	/**
+	 * Removes the files of a story published before manifests existed.
+	 *
+	 * Plugin 1.0.7 and earlier wrote the bundle to local disk and kept no
+	 * manifest, and `master` removed it by deleting the tree. With no record,
+	 * the bundle directory is listed: the one place this plugin lists one.
+	 *
+	 * Only on a local uploads base, and only when the bundle's real path is
+	 * exactly the real base plus `/shorthand/{post_id}/{story_id}`, so a link
+	 * cannot lead the walk into another site's folder. Links inside the bundle
+	 * are skipped, and never followed. Files are deleted directly, not through
+	 * `Uploads`: 1.0.7 wrote them to local disk, never to a sidecar's store.
+	 */
+	private function delete_legacy_files(): void {
+		$base = wp_upload_dir()['basedir'];
+
+		if ( wp_is_stream( $base ) ) {
+			return;
+		}
+
+		$root = realpath( $base );
+		$dir  = realpath( $this->path() );
+
+		if ( false === $root || false === $dir ) {
+			return;
+		}
+
+		$expected = untrailingslashit( wp_normalize_path( $root ) ) . '/shorthand/' . $this->post_id . '/' . $this->story_id;
+
+		if ( wp_normalize_path( $dir ) !== $expected ) {
+			return;
+		}
+
+		try {
+			$directory = new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS );
+		} catch ( \UnexpectedValueException $error ) {
+			return;
+		}
+
+		$files = new \RecursiveIteratorIterator( $directory, \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD );
+
+		foreach ( $files as $file ) {
+			if ( ! $file->isLink() && $file->isFile() ) {
+				wp_delete_file_from_directory( $file->getPathname(), $dir );
+			}
+		}
 	}
 
 	/**

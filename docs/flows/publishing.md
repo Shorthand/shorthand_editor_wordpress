@@ -385,8 +385,11 @@ chunk to uploads leaves that chunk, named by no entry.
 Permanently deleting a story post runs
 `Shorthand\Services\PostAPI::delete_story_bundle()`, which opens the bundle and
 calls `Shorthand\Services\Files\Bundle::delete()`. Every file the manifest
-names is deleted, then the manifest and `story_store`. There is no tree walk and no
-fallback: the manifest is the record on every host. When `story_store` recorded
+names is deleted, then the manifest and `story_store`. The manifest is the
+record on every host. The one fallback is for a story last published by 1.0.7
+or earlier, which has `story_body` and no manifest: on local disk only, its
+bundle directory is walked and each file deleted. See the section "Decision:
+nothing enumerates or removes a directory" in `docs/services/file-system.md`. When `story_store` recorded
 another path for the bundle, such as before a move with no publish since, the
 files are deleted there too, but only when the site names its former uploads
 base through `theshed_previous_uploads_basedir`. See

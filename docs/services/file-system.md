@@ -191,6 +191,24 @@ An empty directory is therefore never removed. Chunks are named beside the
 bundle directory rather than inside a directory of their own, so that a
 download leaves nothing behind that would have to be removed.
 
+One exception lists a directory. A story last published by plugin 1.0.7 or
+earlier has no `story_manifest`, and its files are on local disk, where
+`master` removed them by deleting the tree. On a permanent delete of a post
+with `story_body` and no `story_manifest`, `Bundle::delete_legacy_files()`
+walks the bundle with `RecursiveDirectoryIterator` and deletes each file with
+`wp_delete_file_from_directory()`. It runs only when the uploads base is not a
+stream, and only when the bundle's real path is exactly the real base plus
+`/shorthand/{post_id}/{story_id}`, so a link cannot lead it into another
+folder. Links inside the bundle are skipped and not followed. The files are
+deleted directly, not through `Uploads`, because 1.0.7 wrote them to local
+disk, never to a sidecar's store. Empty directories stay.
+`FilesTest::test_only_the_legacy_delete_lists_a_directory` asserts that
+`Bundle.php` is the only file that lists one.
+
+A legacy story republished before it is deleted gets a manifest, so the walk
+no longer runs for it. Legacy files the new export dropped then stay as
+orphans; no migration lists them first.
+
 ## The manifest is the only record
 
 `story_manifest` post meta names every file a bundle holds.

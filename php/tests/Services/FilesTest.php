@@ -73,6 +73,22 @@ final class FilesTest extends WordPressTestCase {
 	}
 
 	/**
+	 * The one listing is `Bundle::delete_legacy_files()`, for a bundle from
+	 * 1.0.7 or earlier, which kept no manifest, on local disk only.
+	 */
+	public function test_only_the_legacy_delete_lists_a_directory(): void {
+		$listing = array();
+
+		foreach ( $this->sources() as $source ) {
+			if ( preg_match( '/DirectoryIterator|FilesystemIterator|GlobIterator/', $this->code_of( $source ) ) ) {
+				$listing[] = basename( $source );
+			}
+		}
+
+		$this->assertSame( array( 'Bundle.php' ), $listing );
+	}
+
+	/**
 	 * A source file with its comments dropped, so documentation of a rule does
 	 * not read as a breach of it.
 	 *

@@ -70,7 +70,9 @@ segment removed. Two entries that name one path share one key.
 
 An absent `story_manifest` means copy every file. That is the state after
 upgrading from a plugin version that did not write one, and it needs no
-migration.
+migration. On a permanent delete, an absent `story_manifest` with a
+`story_body` means a story from 1.0.7 or earlier: on local disk,
+`Bundle::delete()` lists its bundle directory instead.
 
 The key is written only after a successful copy, and is the only record of
 what the bundle holds. It says what to skip on republish, what to delete when
