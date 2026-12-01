@@ -121,6 +121,24 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 	}
 
 	/**
+	 * WordPress drops `story_pulls` with the post, and nothing else names the
+	 * chunks, so a permanent delete removes them while the record is there.
+	 */
+	public function test_deleting_the_bundle_removes_the_chunks_of_a_pull_in_flight(): void {
+		$stale = 'vip://wp-content/uploads/shorthand/7/aBc123_11111';
+
+		$this->uploads->put( $stale . '_0.part', 'first' );
+		$this->uploads->put( $stale . '_1.part', 'second' );
+
+		tests_wp_set_post_meta( 7, 'story_pulls', array( '11111' => 2 ) );
+
+		$this->make_post_api()->delete_story_bundle( 7, 'aBc123' );
+
+		$this->assertSame( array(), $this->uploads->objects() );
+		$this->assertSame( '', get_post_meta( 7, 'story_pulls', true ) );
+	}
+
+	/**
 	 * A delete cannot tell a chunk already gone from one the host refused. A
 	 * record kept until every delete succeeds would be swept on every pull,
 	 * for good.

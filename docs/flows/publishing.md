@@ -384,7 +384,10 @@ chunk to uploads leaves that chunk, named by no entry.
 
 Permanently deleting a story post runs
 `Shorthand\Services\PostAPI::delete_story_bundle()`, which opens the bundle and
-calls `Shorthand\Services\Files\Bundle::delete()`. Every file the manifest
+calls `Shorthand\Services\Files\Bundle::delete()`. First the chunks of every
+pull still in flight, as `story_pulls` records them, are deleted, because
+WordPress drops that record with the post. A chunk event already running may
+still write one more chunk after this. Then every file the manifest
 names is deleted, then the manifest and `story_store`. The manifest is the
 record on every host. The one fallback is for a story last published by 1.0.7
 or earlier, which has `story_body` and no manifest: on local disk only, its

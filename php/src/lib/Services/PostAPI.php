@@ -1178,7 +1178,11 @@ class PostAPI {
 	}
 
 	/**
-	 * Removes a published bundle.
+	 * Removes a published bundle, and the chunks of any pull still in flight.
+	 *
+	 * WordPress drops `story_pulls` with the post, and nothing else names the
+	 * chunks, so they are swept while the record is still there. A chunk
+	 * event already running may still write one more after this.
 	 *
 	 * @param int    $post_id  Post the bundle belongs to.
 	 * @param string $story_id Shorthand story ID.
@@ -1187,6 +1191,7 @@ class PostAPI {
 		$bundle = $this->bundles->open( $post_id, $story_id );
 
 		if ( null !== $bundle ) {
+			$this->sweep_story_pulls( $bundle );
 			$bundle->delete();
 		}
 	}
