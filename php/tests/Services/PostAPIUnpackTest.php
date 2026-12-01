@@ -513,6 +513,78 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 	}
 
 	/**
+	 * After a move with no publish since, every file is still at the path
+	 * `story_store` recorded, so the delete goes there too.
+	 */
+	public function test_deleting_after_a_move_removes_the_files_at_the_recorded_path(): void {
+		$post_api = $this->make_post_api();
+
+		$this->publish(
+			'pull1',
+			array(
+				'article.html'           => 'article',
+				'assets/media/photo.jpg' => 'binary',
+			),
+			$post_api
+		);
+
+		tests_wp_set_upload_dir( 'gs://bucket/uploads', 'https://example.test/wp-content/uploads' );
+
+		$post_api->delete_story_bundle( 7, 'aBc123' );
+
+		$this->assertSame( array(), $this->bundle_objects() );
+	}
+
+	/**
+	 * A copy that fails after a move leaves files at both paths, and the
+	 * merged manifest names them all.
+	 */
+	public function test_deleting_after_a_failed_copy_to_a_new_path_removes_both_copies(): void {
+		$this->publish( 'pull1', array( 'article.html' => 'article' ) );
+
+		tests_wp_set_upload_dir( 'gs://bucket/uploads', 'https://example.test/wp-content/uploads' );
+		$this->uploads->fail_writes( new \WP_Error( 'file', 'Could not write the story file.' ), 1 );
+
+		$this->publish(
+			'pull2',
+			array(
+				'article.html'           => 'article',
+				'assets/media/photo.jpg' => 'binary',
+			)
+		);
+		$this->assertArrayHasKey( 'gs://bucket/uploads/shorthand/7/aBc123/article.html', $this->uploads->objects() );
+
+		$this->make_post_api()->delete_story_bundle( 7, 'aBc123' );
+
+		$this->assertSame( array(), $this->bundle_objects() );
+		$this->assertArrayNotHasKey( 'gs://bucket/uploads/shorthand/7/aBc123/article.html', $this->uploads->objects() );
+	}
+
+	/**
+	 * Meta can be written by any code, so a recorded path outside this
+	 * bundle's own folder is never a place to delete from.
+	 */
+	public function test_deleting_ignores_a_recorded_path_outside_the_bundle(): void {
+		$post_api = $this->make_post_api();
+
+		$this->publish( 'pull1', array( 'article.html' => 'article' ), $post_api );
+		$this->uploads->put( 'vip://wp-content/uploads/other/article.html', 'other' );
+		update_post_meta(
+			7,
+			'story_store',
+			array(
+				'path' => 'vip://wp-content/uploads/other',
+				'url'  => 'https://example.test/wp-content/uploads/other',
+			)
+		);
+
+		$post_api->delete_story_bundle( 7, 'aBc123' );
+
+		$this->assertSame( array(), $this->bundle_objects() );
+		$this->assertSame( 'other', $this->uploads->objects()['vip://wp-content/uploads/other/article.html'] );
+	}
+
+	/**
 	 * A delete cannot tell a file already gone from one the host refused, so
 	 * no false answer stops an unpublish.
 	 */

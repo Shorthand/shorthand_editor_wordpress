@@ -1,7 +1,7 @@
 ---
 title: Story post meta
 purpose: The post meta keys a Shorthand story post carries, and the shape of the structured ones.
-updated: 2026-10-03
+updated: 2026-12-01
 ---
 
 # Story post meta
@@ -104,7 +104,9 @@ migration. The cost is one full write per story, on its next publish.
 
 Written by `Shorthand\Services\Files\Bundle::commit()`, together with
 `story_manifest`. A failed copy merges its writes into `story_manifest` but
-keeps the old `story_store`. `Bundle::delete()` removes both.
+keeps the old `story_store`. `Bundle::delete()` removes the manifest's files at
+the current path, and at `path` here when it differs and ends in the bundle's
+own `/shorthand/{post_id}/{story_id}`. Then it removes both keys.
 
 ## story_pulls
 

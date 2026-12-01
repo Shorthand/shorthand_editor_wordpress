@@ -1,7 +1,7 @@
 ---
 title: File system service
 purpose: How the plugin writes story files into the WordPress uploads directory on any host, disk or object store.
-updated: 2026-11-26
+updated: 2026-12-01
 ---
 
 # File system service
@@ -221,6 +221,31 @@ silent: a first publish after an upgrade legitimately has no manifest.
 story's documents are stored. A failure while storing the documents therefore
 leaves the previous manifest in place, still naming the previous bundle in
 full.
+
+## Files left at an old bundle path
+
+A move is a change of a bundle's `path()` between two publishes, for example a
+new uploads `basedir`. `story_store` post meta holds the `path()` of the last
+successful publish.
+
+`Bundle::delete()` removes the manifest's files at the current `path()`, and
+also at the path `story_store` recorded when it differs. With no successful
+publish since a move, every file is still at the recorded path, and a failed
+copy may have left some at both. The recorded path is used only when it ends in
+the bundle's own `/shorthand/{post_id}/{story_id}`, so a damaged `story_store`
+cannot point a delete at another story.
+
+A republish after a move leaves the files at the old path as orphans, on
+purpose. The prune runs only at the current `path()`, and `Bundle::commit()`
+then replaces `story_store`, so nothing names the old files after that.
+
+The reason is release-directory deploys, such as Trellis or Capistrano. There,
+`basedir` changes on every deploy while each release's uploads is a link to one
+shared directory, so the old and new paths name the same files. Deleting the
+old path after the copy would delete what the copy just wrote. Deleting it
+before the copy would leave the live story with no files when the copy fails.
+An orphan is the cheaper failure. Keeping every former `story_store` for a
+later delete would grow by one entry per deploy, so it is not done.
 
 ## Archive entry names
 

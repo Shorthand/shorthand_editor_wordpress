@@ -201,6 +201,12 @@ class Bundle {
 	/**
 	 * Removes every file the manifest names, and forgets the manifest.
 	 *
+	 * The files are removed at `path()`, and at the path `story_store`
+	 * recorded when that differs. After a move with no successful publish
+	 * since, the files are all still at the recorded path, and a failed copy
+	 * may have left some at both. A path that holds none of them only costs
+	 * a delete that answers false.
+	 *
 	 * The `{post_id}` parent is left alone: it cannot be listed, so it cannot
 	 * be known to be empty.
 	 *
@@ -210,7 +216,14 @@ class Bundle {
 	 * orphan either way.
 	 */
 	public function delete(): void {
-		$this->prune( $this->manifest() );
+		$manifest = $this->manifest();
+		$recorded = $this->recorded_path();
+
+		$this->prune( $manifest, $this->path() );
+
+		if ( null !== $recorded && $recorded !== $this->path() ) {
+			$this->prune( $manifest, $recorded );
+		}
 
 		delete_post_meta( $this->post_id, self::MANIFEST_META );
 		delete_post_meta( $this->post_id, self::STORE_META );
@@ -302,7 +315,13 @@ class Bundle {
 			return $copied;
 		}
 
-		$this->prune( Manifest::removed( $stored, $copied, $key ) );
+		/*
+		 * Only at `path()`. After a move, the copy at the recorded path is
+		 * left: on a host where each release's uploads is a link to one
+		 * shared directory, both paths name the same files, and deleting the
+		 * old path would delete what the copy just wrote.
+		 */
+		$this->prune( Manifest::removed( $stored, $copied, $key ), $this->path() );
 
 		return array(
 			'head'         => $archive->document( 'head.html' ),
@@ -383,16 +402,35 @@ class Bundle {
 	/**
 	 * Deletes every file a manifest names, without listing the directory.
 	 *
-	 * @param array $manifest Files to remove, keyed by path relative to the bundle.
+	 * @param array  $manifest    Files to remove, keyed by path relative to the bundle.
+	 * @param string $bundle_path Bundle directory the names are relative to.
 	 */
-	private function prune( array $manifest ): void {
-		$bundle_path = $this->path();
-
+	private function prune( array $manifest, string $bundle_path ): void {
 		foreach ( array_keys( $manifest ) as $name ) {
 			$path = $bundle_path . '/' . $name;
 
 			$this->uploads->delete( $path );
 		}
+	}
+
+	/**
+	 * The bundle path `story_store` recorded at the last successful publish.
+	 *
+	 * Meta can be written by any code, so the value is used only when it ends
+	 * in this bundle's own `/shorthand/{post_id}/{story_id}`. A delete rooted
+	 * there can reach no other story.
+	 *
+	 * @return string|null The recorded path, or null when there is none to trust.
+	 */
+	private function recorded_path(): ?string {
+		$stamp = get_post_meta( $this->post_id, self::STORE_META, true );
+		$tail  = '/shorthand/' . $this->post_id . '/' . $this->story_id;
+
+		if ( ! isset( $stamp['path'] ) || ! is_string( $stamp['path'] ) ) {
+			return null;
+		}
+
+		return substr( $stamp['path'], -strlen( $tail ) ) === $tail ? $stamp['path'] : null;
 	}
 
 	/**

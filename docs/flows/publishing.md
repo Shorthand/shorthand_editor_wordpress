@@ -1,7 +1,7 @@
 ---
 title: Publishing a story
 purpose: The end-to-end path from a Shorthand story archive to a rendered WordPress post.
-updated: 2026-10-28
+updated: 2026-12-01
 ---
 
 # Publishing a story
@@ -386,7 +386,9 @@ Permanently deleting a story post runs
 `Shorthand\Services\PostAPI::delete_story_bundle()`, which opens the bundle and
 calls `Shorthand\Services\Files\Bundle::delete()`. Every file the manifest
 names is deleted, then the manifest and `story_store`. There is no tree walk and no
-fallback: the manifest is the record on every host.
+fallback: the manifest is the record on every host. When `story_store` recorded
+another path for the bundle, such as before a move with no publish since, the
+files are deleted there too. See `docs/services/file-system.md`.
 
 `Shorthand\Services\BundleCleanup` registers the `before_delete_post` hook in
 every request, from `Shorthand\Plugin\Dependencies::boot()`. It covers every
