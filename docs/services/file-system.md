@@ -349,8 +349,11 @@ case, they fire only for names that differ by `.` or empty segments.
 
 WP Stateless support is not in this plugin and will not be. A sidecar plugin
 redirects, mirrors, or annotates uploads by decorating the `Uploads`
-interface, not by hooking individual operations. The coupling is three named
-things; nothing else crosses the boundary.
+interface, not by hooking individual operations. The coupling is the five
+named things in the table; nothing else crosses the boundary. A sidecar uses
+`Uploads`, `theshed_uploads`, `theshed_get_story_url` and
+`theshed_uploads_destination_id`. `theshed_previous_uploads_basedir` is for the
+deployment that moved a site's uploads, not for a sidecar.
 
 | Item | Owner | Shape |
 | --- | --- | --- |
