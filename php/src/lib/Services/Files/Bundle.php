@@ -122,8 +122,7 @@ class Bundle {
 	}
 
 	/**
-	 * Writes the manifest alone, keeping the stamp of the store it was last
-	 * fully written to.
+	 * Writes the manifest alone, leaving `story_store` as it is.
 	 *
 	 * @param array $manifest Bundle path to size and CRC32.
 	 */
@@ -301,14 +300,26 @@ class Bundle {
 		 * prune below still uses the real manifest, since those files may
 		 * still be where `path()` points.
 		 */
-		$same   = get_post_meta( $this->post_id, self::STORE_META, true ) === $this->stamp();
+		$stamp  = get_post_meta( $this->post_id, self::STORE_META, true );
+		$same   = $stamp === $this->stamp();
 		$copied = $this->copy( $unpacked, $manifest, $same ? $stored : array(), $key );
 
 		if ( is_wp_error( $copied ) ) {
 			$written = $copied->get_error_data( 'partial_manifest' );
 
-			/* A digits-only name is an integer key, which `array_merge()` renumbers. */
 			if ( ! empty( $written ) ) {
+				/*
+				 * The merged checksums describe files written to another
+				 * store, so the stamp must stop matching any store first.
+				 * It keeps its path for cleanup, and the next `commit()`
+				 * replaces it.
+				 */
+				if ( ! $same && is_array( $stamp ) ) {
+					$stamp['incomplete'] = true;
+					update_post_meta( $this->post_id, self::STORE_META, $stamp );
+				}
+
+				/* A digits-only name is an integer key, which `array_merge()` renumbers. */
 				$this->record( array_replace( $stored, $written ) );
 			}
 

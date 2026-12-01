@@ -130,6 +130,13 @@ final class FakeUploads implements Uploads {
 	}
 
 	/**
+	 * Lets writes through again, as a host that recovered does.
+	 */
+	public function allow_writes(): void {
+		$this->write_error = null;
+	}
+
+	/**
 	 * Makes `make_dir()` answer false, as a host that refuses one does.
 	 */
 	public function fail_make_dir(): void {

@@ -205,9 +205,12 @@ when `story_store` equals the current `path()` and `url()`. Otherwise every file
 is written again. Without this rule, a republish after a store change, such as
 a sidecar turned on, skips every unchanged file, and the new store never gets
 them. The prune always uses the stored manifest, because the files it names may
-still be at `path()`. A failed copy keeps the old `story_store`, so the next
-publish still writes every file. `story_store` cannot see a store change that
-leaves both `path()` and `url()` the same.
+still be at `path()`. A failed copy to another store marks the old
+`story_store` with `incomplete` before it merges the files it wrote into the
+manifest. Those checksums describe files in the new store, so the mark stops
+any later publish, at either path, from trusting them; the next
+`Bundle::commit()` replaces the stamp. `story_store` cannot see a store change
+that leaves both `path()` and `url()` the same.
 
 A failed copy records what it already wrote. `Bundle::copy()` attaches the
 entries written before the failure to its `WP_Error` as `partial_manifest`, and

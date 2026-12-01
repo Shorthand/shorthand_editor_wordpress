@@ -281,9 +281,10 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 
 	/**
 	 * A copy that stops part way has not filled the new store, so the next
-	 * publish must not trust the manifest there either.
+	 * publish must not trust the manifest there either. The old path is kept
+	 * for cleanup.
 	 */
-	public function test_a_failed_copy_keeps_the_old_stamp(): void {
+	public function test_a_failed_copy_to_a_new_path_marks_the_old_stamp_incomplete(): void {
 		$this->publish( 'pull1', array( 'article.html' => 'article' ) );
 
 		$stamp = get_post_meta( 7, 'story_store', true );
@@ -300,7 +301,7 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 		);
 
 		$this->assertInstanceOf( \WP_Error::class, $result );
-		$this->assertSame( $stamp, get_post_meta( 7, 'story_store', true ) );
+		$this->assertSame( $stamp + array( 'incomplete' => true ), get_post_meta( 7, 'story_store', true ) );
 
 		/* The written entry is merged into the manifest, so a prune still finds it. */
 		$names = array_keys( get_post_meta( 7, 'story_manifest', true ) );
@@ -310,6 +311,43 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 				$this->assertContains( substr( $path, strlen( 'gs://bucket/uploads/shorthand/7/aBc123/' ) ), $names );
 			}
 		}
+	}
+
+	/**
+	 * The manifest merged after a failed copy holds checksums of files
+	 * written to the new path. Back at the old path those bytes were never
+	 * written, so the retry must write every file.
+	 */
+	public function test_a_retry_after_a_failed_move_and_a_rollback_writes_the_new_bytes(): void {
+		$this->publish(
+			'pull1',
+			array(
+				'article.html'           => 'old article',
+				'assets/media/photo.jpg' => 'old photo',
+			)
+		);
+
+		$export = array(
+			'article.html'           => 'new article',
+			'assets/media/photo.jpg' => 'new photo',
+		);
+
+		tests_wp_set_upload_dir( 'gs://bucket/uploads', 'https://example.test/wp-content/uploads' );
+		$this->uploads->fail_writes( new \WP_Error( 'file', 'Could not write the story file.' ), 1 );
+		$this->publish( 'pull2', $export );
+
+		tests_wp_set_upload_dir( 'vip://wp-content/uploads', 'https://example.test/wp-content/uploads' );
+		$this->uploads->allow_writes();
+		$result = $this->publish( 'pull3', $export );
+
+		$this->assertNull( $result );
+		$this->assertSame(
+			array(
+				self::BUNDLE . '/article.html'           => 'new article',
+				self::BUNDLE . '/assets/media/photo.jpg' => 'new photo',
+			),
+			$this->bundle_objects()
+		);
 	}
 
 	/**

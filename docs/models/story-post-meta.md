@@ -103,8 +103,10 @@ upgrading from a plugin version that did not write one, and it needs no
 migration. The cost is one full write per story, on its next publish.
 
 Written by `Shorthand\Services\Files\Bundle::commit()`, together with
-`story_manifest`. A failed copy merges its writes into `story_manifest` but
-keeps the old `story_store`. `Bundle::delete()` removes the manifest's files at
+`story_manifest`. A failed copy to another store first adds `'incomplete' =>
+true` to the old `story_store`, then merges its writes into `story_manifest`.
+The merged checksums describe the other store, so the mark keeps any later
+publish from skipping on them. The old `path` stays, for cleanup. `Bundle::delete()` removes the manifest's files at
 the current path, and at `path` here when it differs and ends in the bundle's
 own `/shorthand/{post_id}/{story_id}`. Then it removes both keys.
 
