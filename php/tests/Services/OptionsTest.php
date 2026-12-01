@@ -193,4 +193,44 @@ final class OptionsTest extends WordPressTestCase {
 
 		$this->assertSame( '', $options->get_default_css() );
 	}
+
+	/**
+	 * `add_option()` never overwrites, so an empty stylesheet stored while the
+	 * file could not be read would stay for good. Nothing is stored, and a
+	 * later activation fills the option.
+	 */
+	public function test_an_unreadable_default_css_is_filled_on_a_later_activation(): void {
+		$version = $this->createMock( Version::class );
+		$version->method( 'get_plugin_path' )->willReturnCallback(
+			static function ( string $file ): string {
+				return dirname( __DIR__, 2 ) . '/src/' . $file;
+			}
+		);
+		$options = new Options( $version );
+
+		\tests_wp_set_filesystem_available( false );
+		$options->activate_plugin();
+
+		$this->assertFalse( get_option( 'shorthand_css' ) );
+
+		$this->forgetFileSystemBoot();
+		\tests_wp_set_filesystem_available( true );
+		$options->activate_plugin();
+
+		$this->assertNotSame( '', get_option( 'shorthand_css' ) );
+		$this->assertSame( $options->get_default_css(), get_option( 'shorthand_css' ) );
+	}
+
+	/**
+	 * A stylesheet carried over from the old plugin is kept as it was, even
+	 * when empty.
+	 */
+	public function test_an_empty_legacy_css_is_carried_over(): void {
+		\tests_wp_set_option( 'sh_css', '' );
+		\tests_wp_set_filesystem_available( false );
+
+		( new Options( new Version() ) )->activate_plugin();
+
+		$this->assertSame( '', get_option( 'shorthand_css' ) );
+	}
 }

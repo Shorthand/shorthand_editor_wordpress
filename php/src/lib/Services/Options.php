@@ -407,8 +407,18 @@ class Options {
 		}
 
 		if ( ! get_option( 'shorthand_css', '' ) ) {
-			$old_css = wp_kses_no_null( get_option( 'sh_css', $this->get_default_css() ) );
-			add_option( 'shorthand_css', $old_css, '', true );
+			$old_css = get_option( 'sh_css', false );
+			$css     = false === $old_css ? $this->get_default_css() : $old_css;
+
+			/*
+			 * An empty default means the bundled file could not be read, such
+			 * as without file system credentials. `add_option()` never
+			 * overwrites, so storing it would keep every later activation from
+			 * filling the option. Nothing is stored instead.
+			 */
+			if ( false !== $old_css || '' !== $css ) {
+				add_option( 'shorthand_css', wp_kses_no_null( $css ), '', true );
+			}
 		}
 
 		/* Clean up legacy notice dismissal meta from earlier plugin versions. */
