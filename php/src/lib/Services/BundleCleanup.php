@@ -57,8 +57,12 @@ final class BundleCleanup {
 			return;
 		}
 
+		/*
+		 * Any code can write `story_id`. A value that is not a string names no
+		 * bundle, and a `TypeError` here would stop the post being deleted.
+		 */
 		$story_id = get_post_meta( $post_id, 'story_id', true );
-		if ( empty( $story_id ) ) {
+		if ( ! is_string( $story_id ) || '' === $story_id ) {
 			return;
 		}
 
