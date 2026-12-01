@@ -86,14 +86,18 @@ The boot happens on the first call that touches `$wp_filesystem`, and
 explicitly in `Staging::open()`, where a publish starts its local work and the
 memory raise must come before extraction.
 
-`FileSystem` holds one static flag and one method. It is not a service, is
-never injected, and carries no host knowledge.
+`FileSystem` holds a static flag and the connected instance. It is not a
+service, is never injected, and carries no host knowledge.
 
-`FileSystem::boot()` returns `null` when no `WP_Filesystem_Base` is available.
-The flag is set on the first call, whether the boot works or not, so a failed
+`FileSystem::boot()` returns `null` unless `WP_Filesystem()` answers `true`.
+Core assigns the transport before it connects, so after a failed FTP
+connection `$wp_filesystem` still holds an object; it is not returned. The
+flag is set on the first call, whether the boot works or not, so a failed
 boot is not tried again in the same request. Credentials arrive with a new
 request, never part way through one, so a second try would only print the
-`request_filesystem_credentials()` form again.
+`request_filesystem_credentials()` form again. The form is printed only on an
+interactive admin page. In a REST, cron, AJAX or WP-CLI request it is asked
+for and its output thrown away, because the HTML would corrupt the response.
 `WpUploads::write()` turns `null` into a `WP_Error` naming the file it could
 not write; `read_into()`, `delete()` and `make_dir()` return `false`, so
 `PostAPI::pull_story_begin()` records no pull it could not serve.

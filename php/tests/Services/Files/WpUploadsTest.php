@@ -61,6 +61,34 @@ final class WpUploadsTest extends WordPressTestCase {
 		$this->assertSame( 1, tests_wp_credential_requests() );
 	}
 
+	/**
+	 * Core assigns the transport before it connects, so the global can hold an
+	 * object after a boot that failed. Only a true answer counts.
+	 */
+	public function test_a_failed_connection_is_not_returned(): void {
+		$this->assertNull( FileSystem::boot() );
+		$this->assertInstanceOf( \WP_Filesystem_Base::class, $GLOBALS['wp_filesystem'] );
+		$this->assertNull( FileSystem::boot() );
+	}
+
+	/**
+	 * A REST, cron, AJAX or CLI request has no page to show the form on, and
+	 * printed HTML would corrupt its response.
+	 */
+	public function test_the_credentials_form_is_not_printed_outside_an_admin_page(): void {
+		$this->expectOutputString( '' );
+
+		FileSystem::boot();
+	}
+
+	public function test_the_credentials_form_is_printed_on_an_admin_page(): void {
+		tests_wp_set_admin();
+
+		$this->expectOutputRegex( '/request-filesystem-credentials-form/' );
+
+		FileSystem::boot();
+	}
+
 	public function test_a_read_fails(): void {
 		$this->assertFalse( $this->subject->read_into( '/uploads/a.part', '/tmp/archive.zip' ) );
 	}

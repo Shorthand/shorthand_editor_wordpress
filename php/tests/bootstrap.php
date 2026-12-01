@@ -209,6 +209,7 @@ function tests_wp_reset_state(): void {
 		'delete_failure'       => false,
 		'filesystem_available' => true,
 		'credential_requests'  => 0,
+		'is_admin'             => false,
 		'doing_it_wrong'       => array(),
 		'wp_rand_calls'        => 0,
 		'status_headers'       => array(),
@@ -380,6 +381,23 @@ function register_setting( string $option_group, string $option_name, array $arg
 }
 
 function is_admin(): bool {
+	return $GLOBALS['tests_wp_state']['is_admin'];
+}
+
+/**
+ * Makes the request an admin page, as `is_admin()` reports it.
+ *
+ * @param bool $admin Whether the request is an admin page.
+ */
+function tests_wp_set_admin( bool $admin = true ): void {
+	$GLOBALS['tests_wp_state']['is_admin'] = $admin;
+}
+
+function wp_doing_ajax(): bool {
+	return false;
+}
+
+function wp_doing_cron(): bool {
 	return false;
 }
 
@@ -1639,8 +1657,11 @@ function tests_wp_set_delete_failure( bool $fails = true ): void {
 
 function WP_Filesystem(): bool {
 	if ( ! $GLOBALS['tests_wp_state']['filesystem_available'] ) {
-		/* A boot without credentials leaves the global unset and answers false. */
-		unset( $GLOBALS['wp_filesystem'] );
+		/*
+		 * Core assigns the transport before it connects, so a failed FTP
+		 * connection answers false and leaves a disconnected object behind.
+		 */
+		$GLOBALS['wp_filesystem'] = new Tests_WP_Filesystem();
 
 		return false;
 	}
@@ -1672,7 +1693,10 @@ function wp_raise_memory_limit( string $context = 'admin' ): bool {
 function request_filesystem_credentials( string $form_post ) {
 	$GLOBALS['tests_wp_state']['credential_requests']++;
 
-	return array();
+	/* With no credentials to hand, core prints its form and answers false. */
+	echo '<form id="request-filesystem-credentials-form"></form>';
+
+	return false;
 }
 
 /**
