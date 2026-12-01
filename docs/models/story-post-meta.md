@@ -87,13 +87,16 @@ and `url()` at the last successful publish.
 array(
     'path' => '/var/www/wp-content/uploads/shorthand/42/aBc123',
     'url'  => 'https://example.com/wp-content/uploads/shorthand/42/aBc123',
+    'destination_id' => 'local+gs://bucket', // Only when a sidecar names one.
 )
 ```
 
 A republish skips an unchanged file only when this value equals the bundle's
 current `path()` and `url()`. Otherwise every file is written again, and the
-new value is stored. Both fields count: a sidecar may change only the URL, or
-only the path.
+new value is stored. Every field counts: a sidecar may change only the URL,
+only the path, or only its write destinations. `destination_id` comes from the
+`theshed_uploads_destination_id` filter, and is absent when that filter returns
+an empty string.
 
 `url` is also the base written into `story_head` and `story_body` at that
 publish.
