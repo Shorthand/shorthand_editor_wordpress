@@ -201,10 +201,11 @@ class Bundle {
 	 * Removes every file the manifest names, and forgets the manifest.
 	 *
 	 * The files are removed at `path()`, and at the path `story_store`
-	 * recorded when that differs. After a move with no successful publish
-	 * since, the files are all still at the recorded path, and a failed copy
-	 * may have left some at both. A path that holds none of them only costs
-	 * a delete that answers false.
+	 * recorded when that differs and `recorded_path()` finds this site owns
+	 * it. After a move with no successful publish since, the files are all
+	 * still at the recorded path, and a failed copy may have left some at
+	 * both. A path that holds none of them only costs a delete that answers
+	 * false.
 	 *
 	 * The `{post_id}` parent is left alone: it cannot be listed, so it cannot
 	 * be known to be empty.
@@ -425,24 +426,47 @@ class Bundle {
 	}
 
 	/**
-	 * The bundle path `story_store` recorded at the last successful publish.
+	 * The bundle path `story_store` recorded, when this site owns it.
 	 *
-	 * Meta can be written by any code, so the value is used only when it is an
-	 * array whose `path` is a string ending in this bundle's own
-	 * `/shorthand/{post_id}/{story_id}`. Any other value, an object included,
-	 * is no path. A delete rooted there can reach no other story.
+	 * A database clone keeps `story_store`, the post ID and the story ID, so a
+	 * recorded path can belong to another installation, such as production
+	 * seen from staging. The path is used only when it is exactly the bundle
+	 * under the former uploads base the site names through
+	 * `theshed_previous_uploads_basedir`. No base is named by default, so by
+	 * default nothing outside `path()` is deleted.
 	 *
-	 * @return string|null The recorded path, or null when there is none to trust.
+	 * Meta can be written by any code, so a value that is not an array with a
+	 * string `path`, an object included, is no path.
+	 *
+	 * @return string|null The recorded path, or null when there is none this site owns.
 	 */
 	private function recorded_path(): ?string {
 		$stamp = get_post_meta( $this->post_id, self::STORE_META, true );
-		$tail  = '/shorthand/' . $this->post_id . '/' . $this->story_id;
 
 		if ( ! is_array( $stamp ) || ! isset( $stamp['path'] ) || ! is_string( $stamp['path'] ) ) {
 			return null;
 		}
 
-		return substr( $stamp['path'], -strlen( $tail ) ) === $tail ? $stamp['path'] : null;
+		/**
+		 * Filters the uploads base this site used before a move.
+		 *
+		 * A deployment that moved the uploads directory returns the old base,
+		 * so a permanent delete also removes story files still there. Leave
+		 * it empty on a copy of another site, such as staging.
+		 *
+		 * @since 1.0.12
+		 *
+		 * @param string $basedir Former uploads base of this site. Empty by default.
+		 */
+		$basedir = apply_filters( 'theshed_previous_uploads_basedir', '' );
+
+		if ( ! is_string( $basedir ) || '' === $basedir ) {
+			return null;
+		}
+
+		$expected = untrailingslashit( $basedir ) . '/shorthand/' . $this->post_id . '/' . $this->story_id;
+
+		return $expected === $stamp['path'] ? $expected : null;
 	}
 
 	/**

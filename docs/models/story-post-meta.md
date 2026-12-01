@@ -106,9 +106,13 @@ Written by `Shorthand\Services\Files\Bundle::commit()`, together with
 `story_manifest`. A failed copy to another store first adds `'incomplete' =>
 true` to the old `story_store`, then merges its writes into `story_manifest`.
 The merged checksums describe the other store, so the mark keeps any later
-publish from skipping on them. The old `path` stays, for cleanup. `Bundle::delete()` removes the manifest's files at
-the current path, and at `path` here when it differs and ends in the bundle's
-own `/shorthand/{post_id}/{story_id}`. Then it removes both keys.
+publish from skipping on them. The old `path` stays, for cleanup.
+
+`Bundle::delete()` removes the manifest's files at the current path. It
+deletes at `path` here too only when that is exactly the bundle under the base
+the `theshed_previous_uploads_basedir` filter names. A database clone keeps
+this key, so by default the recorded path is never deleted. Then it removes
+both keys.
 
 ## story_pulls
 

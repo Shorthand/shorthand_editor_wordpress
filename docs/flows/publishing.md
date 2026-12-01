@@ -388,7 +388,9 @@ calls `Shorthand\Services\Files\Bundle::delete()`. Every file the manifest
 names is deleted, then the manifest and `story_store`. There is no tree walk and no
 fallback: the manifest is the record on every host. When `story_store` recorded
 another path for the bundle, such as before a move with no publish since, the
-files are deleted there too. See `docs/services/file-system.md`.
+files are deleted there too, but only when the site names its former uploads
+base through `theshed_previous_uploads_basedir`. See
+`docs/services/file-system.md`.
 
 `Shorthand\Services\BundleCleanup` registers the `before_delete_post` hook in
 every request, from `Shorthand\Plugin\Dependencies::boot()`. It covers every

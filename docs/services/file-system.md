@@ -235,12 +235,18 @@ A move is a change of a bundle's `path()` between two publishes, for example a
 new uploads `basedir`. `story_store` post meta holds the `path()` of the last
 successful publish.
 
-`Bundle::delete()` removes the manifest's files at the current `path()`, and
-also at the path `story_store` recorded when it differs. With no successful
-publish since a move, every file is still at the recorded path, and a failed
-copy may have left some at both. The recorded path is used only when it ends in
-the bundle's own `/shorthand/{post_id}/{story_id}`, so a damaged `story_store`
-cannot point a delete at another story.
+`Bundle::delete()` removes the manifest's files at the current `path()`. With
+no successful publish since a move, every file is still at the path
+`story_store` recorded, and a failed copy may have left some at both. The
+delete goes to the recorded path too only when the site names its former
+uploads base through the `theshed_previous_uploads_basedir` filter, and the
+recorded path is exactly that base plus `/shorthand/{post_id}/{story_id}`.
+
+No base is named by default, because a database clone keeps `story_store`, the
+post ID and the story ID. A staging site that can write to production's uploads
+would otherwise delete production's files on its first permanent delete. A
+deployment that moved its uploads directory adds the filter and returns the old
+base. Without it, a moved bundle with no publish since is left as an orphan.
 
 A republish after a move leaves the files at the old path as orphans, on
 purpose. The prune runs only at the current `path()`, and `Bundle::commit()`
@@ -330,6 +336,7 @@ things; nothing else crosses the boundary.
 | `Shorthand\Services\Files\Uploads` | This plugin | Interface, five methods. Public from 1.0.12: a change to a signature, or a new method, is a breaking change to the sidecar and needs a major version note here |
 | `theshed_uploads` | This plugin | Filter, applied once per request on the first file operation, through `LazyUploads`. Add it before `init`. Receives the default `WpUploads`; must return an `Uploads` |
 | `theshed_get_story_url` | This plugin | Filter, already applied in `Bundle::url()`. Receives the local bundle URL; returns the URL a browser should use |
+| `theshed_previous_uploads_basedir` | The deployment, not a sidecar | Filter, applied in `Bundle::delete()`. Receives `''`; returns the uploads base this site used before a move. See the section "Files left at an old bundle path" |
 
 `theshed_uploads` covers every operation `Uploads` exposes, download chunks
 included. `PostAPI::pull_story_chunk()` has the HTTP transport stream each

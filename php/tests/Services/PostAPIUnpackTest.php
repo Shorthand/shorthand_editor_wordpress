@@ -552,10 +552,12 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 
 	/**
 	 * After a move with no publish since, every file is still at the path
-	 * `story_store` recorded, so the delete goes there too.
+	 * `story_store` recorded. The site names its former base, so the delete
+	 * goes there too.
 	 */
 	public function test_deleting_after_a_move_removes_the_files_at_the_recorded_path(): void {
 		$post_api = $this->make_post_api();
+		$this->name_previous_basedir( 'vip://wp-content/uploads' );
 
 		$this->publish(
 			'pull1',
@@ -578,6 +580,7 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 	 * merged manifest names them all.
 	 */
 	public function test_deleting_after_a_failed_copy_to_a_new_path_removes_both_copies(): void {
+		$this->name_previous_basedir( 'vip://wp-content/uploads' );
 		$this->publish( 'pull1', array( 'article.html' => 'article' ) );
 
 		tests_wp_set_upload_dir( 'gs://bucket/uploads', 'https://example.test/wp-content/uploads' );
@@ -604,6 +607,7 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 	 */
 	public function test_deleting_ignores_a_recorded_path_outside_the_bundle(): void {
 		$post_api = $this->make_post_api();
+		$this->name_previous_basedir( 'vip://wp-content/uploads' );
 
 		$this->publish( 'pull1', array( 'article.html' => 'article' ), $post_api );
 		$this->uploads->put( 'vip://wp-content/uploads/other/article.html', 'other' );
@@ -620,6 +624,37 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 
 		$this->assertSame( array(), $this->bundle_objects() );
 		$this->assertSame( 'other', $this->uploads->objects()['vip://wp-content/uploads/other/article.html'] );
+	}
+
+	/**
+	 * A database clone keeps `story_store`, the post ID and the story ID. A
+	 * staging site that can write to production's uploads must not delete
+	 * production's files, so with no former base named, the recorded path is
+	 * left alone.
+	 */
+	public function test_deleting_on_a_cloned_site_leaves_the_files_at_the_recorded_path(): void {
+		$post_api = $this->make_post_api();
+
+		$this->publish(
+			'pull1',
+			array(
+				'article.html'           => 'article',
+				'assets/media/photo.jpg' => 'binary',
+			),
+			$post_api
+		);
+
+		tests_wp_set_upload_dir( 'gs://staging/uploads', 'https://staging.example.test/wp-content/uploads' );
+
+		$post_api->delete_story_bundle( 7, 'aBc123' );
+
+		$this->assertSame(
+			array(
+				self::BUNDLE . '/article.html'           => 'article',
+				self::BUNDLE . '/assets/media/photo.jpg' => 'binary',
+			),
+			$this->bundle_objects()
+		);
 	}
 
 	/**
@@ -1006,6 +1041,20 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 		$this->publish( 'pull2', array( 'assets/media/photo.jpg' => 'second' ) );
 
 		$this->assertNull( $this->make_post_api()->get_story_update_warning( 7 ) );
+	}
+
+	/**
+	 * Names the uploads base this site used before a move, as a deployment does.
+	 *
+	 * @param string $basedir Former uploads base.
+	 */
+	private function name_previous_basedir( string $basedir ): void {
+		add_filter(
+			'theshed_previous_uploads_basedir',
+			static function () use ( $basedir ): string {
+				return $basedir;
+			}
+		);
 	}
 
 	/**
