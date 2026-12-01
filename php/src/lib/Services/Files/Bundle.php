@@ -14,8 +14,9 @@ use WP_Error;
  *
  * A bundle lives at `uploads/shorthand/{post_id}/{story_id}`. It is written
  * once per publish and never read back, so the manifest in post meta is the
- * only record of what it holds: it says what to skip copying, what to delete,
- * and what a sidecar plugin has to mirror.
+ * only record of what it holds: it says what to delete, and what a sidecar
+ * plugin has to mirror. It says what to skip copying only for the store it was
+ * written to, which `story_store` records.
  *
  * Callers ask for a publish, not for file operations. Where a file lands, what
  * is worth copying again, and how a bundle is emptied on a host that cannot
@@ -29,6 +30,12 @@ class Bundle {
 	 * Post meta holding the manifest of the last successful publish.
 	 */
 	const MANIFEST_META = 'story_manifest';
+
+	/**
+	 * Post meta holding the store the stored manifest was written to: the
+	 * bundle's `path()` and `url()` at that publish.
+	 */
+	const STORE_META = 'story_store';
 
 	/**
 	 * Uploads directory the bundle is written to.
@@ -110,7 +117,31 @@ class Bundle {
 	 * @param array $manifest Every file the bundle holds, to size and CRC32.
 	 */
 	public function commit( array $manifest ): void {
+		$this->record( $manifest );
+		update_post_meta( $this->post_id, self::STORE_META, $this->stamp() );
+	}
+
+	/**
+	 * Writes the manifest alone, keeping the stamp of the store it was last
+	 * fully written to.
+	 *
+	 * @param array $manifest Bundle path to size and CRC32.
+	 */
+	private function record( array $manifest ): void {
 		update_post_meta( $this->post_id, self::MANIFEST_META, $manifest );
+	}
+
+	/**
+	 * Where the bundle is now: the store its files go to, and the base URL
+	 * written into `story_head` and `story_body`.
+	 *
+	 * @return array{path: string, url: string}
+	 */
+	private function stamp(): array {
+		return array(
+			'path' => $this->path(),
+			'url'  => $this->url(),
+		);
 	}
 
 	/**
@@ -182,6 +213,7 @@ class Bundle {
 		$this->prune( $this->manifest() );
 
 		delete_post_meta( $this->post_id, self::MANIFEST_META );
+		delete_post_meta( $this->post_id, self::STORE_META );
 	}
 
 	/**
@@ -249,14 +281,22 @@ class Bundle {
 		$manifest = $archive->manifest();
 		$stored   = $this->manifest();
 		$key      = Closure::fromCallable( array( $this, 'key' ) );
-		$copied   = $this->copy( $unpacked, $manifest, $stored, $key );
+
+		/*
+		 * A skip is only safe in the store the manifest was written to. After
+		 * a move, or with no stamp at all, every file is written again. The
+		 * prune below still uses the real manifest, since those files may
+		 * still be where `path()` points.
+		 */
+		$same   = get_post_meta( $this->post_id, self::STORE_META, true ) === $this->stamp();
+		$copied = $this->copy( $unpacked, $manifest, $same ? $stored : array(), $key );
 
 		if ( is_wp_error( $copied ) ) {
 			$written = $copied->get_error_data( 'partial_manifest' );
 
 			/* A digits-only name is an integer key, which `array_merge()` renumbers. */
 			if ( ! empty( $written ) ) {
-				$this->commit( array_replace( $stored, $written ) );
+				$this->record( array_replace( $stored, $written ) );
 			}
 
 			return $copied;

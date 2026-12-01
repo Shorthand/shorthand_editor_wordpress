@@ -20,6 +20,7 @@ rendered page is built from `story_body`.
 | `story_head` | string | Rendered `<head>` markup, asset URLs rewritten |
 | `story_body` | string | Rendered article markup, asset URLs rewritten |
 | `story_manifest` | object | Name, size, and CRC32 per bundle file |
+| `story_store` | object | Bundle path and URL when `story_manifest` was last fully written |
 | `story_update_nonce` | string | Nonce of the in-flight pull |
 | `story_update_state` | object | Progress of the in-flight pull |
 | `story_pulls` | object | Download chunks awaiting cleanup |
@@ -73,8 +74,37 @@ migration.
 
 The key is written only after a successful copy, and is the only record of
 what the bundle holds. It says what to skip on republish, what to delete when
-the story changes, and what to remove when the post is deleted. Nothing lists
-the bundle directory. See `docs/services/file-system.md`.
+the story changes, and what to remove when the post is deleted. It says what
+to skip only when `story_store` matches the bundle's current path and URL.
+Nothing lists the bundle directory. See `docs/services/file-system.md`.
+
+## story_store
+
+The store the stored `story_manifest` was written to: the bundle's `path()`
+and `url()` at the last successful publish.
+
+```php
+array(
+    'path' => '/var/www/wp-content/uploads/shorthand/42/aBc123',
+    'url'  => 'https://example.com/wp-content/uploads/shorthand/42/aBc123',
+)
+```
+
+A republish skips an unchanged file only when this value equals the bundle's
+current `path()` and `url()`. Otherwise every file is written again, and the
+new value is stored. Both fields count: a sidecar may change only the URL, or
+only the path.
+
+`url` is also the base written into `story_head` and `story_body` at that
+publish.
+
+An absent `story_store` means copy every file. That is the state after
+upgrading from a plugin version that did not write one, and it needs no
+migration. The cost is one full write per story, on its next publish.
+
+Written by `Shorthand\Services\Files\Bundle::commit()`, together with
+`story_manifest`. A failed copy merges its writes into `story_manifest` but
+keeps the old `story_store`. `Bundle::delete()` removes both.
 
 ## story_pulls
 

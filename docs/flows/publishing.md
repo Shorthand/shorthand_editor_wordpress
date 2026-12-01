@@ -108,7 +108,9 @@ different meaning.
 3. On the final chunk, the chunks are concatenated into the staging directory.
 4. The archive is unpacked into the staging directory.
 5. The unpacked tree is copied into the bundle directory, skipping files whose
-   name, size, and CRC32 match the stored manifest.
+   name, size, and CRC32 match the stored manifest. A file is skipped only
+   when `story_store` matches the bundle's current path and URL; otherwise
+   every file is written.
 6. Files present in the manifest but absent from the archive are deleted. The
    staging directory goes with them.
 7. `story_head` and `story_body` post meta are written, with asset URLs
@@ -118,8 +120,8 @@ different meaning.
 9. `Shorthand\Services\StoryCover::sync()` fetches the story settings and,
    where the featured image rule allows, imports the cover into the media
    library and sets it as the featured image. See the cover section below.
-10. `story_manifest` post meta is written, then `story_update_warning` is
-    written or removed. See the section "Entry names that share a file" in
+10. `story_manifest` and `story_store` post meta are written, then
+    `story_update_warning` is written or removed. See the section "Entry names that share a file" in
     `docs/services/file-system.md`.
 11. The chunks are deleted, and the pull record with them.
 
@@ -383,7 +385,7 @@ chunk to uploads leaves that chunk, named by no entry.
 Permanently deleting a story post runs
 `Shorthand\Services\PostAPI::delete_story_bundle()`, which opens the bundle and
 calls `Shorthand\Services\Files\Bundle::delete()`. Every file the manifest
-names is deleted, then the manifest itself. There is no tree walk and no
+names is deleted, then the manifest and `story_store`. There is no tree walk and no
 fallback: the manifest is the record on every host.
 
 `Shorthand\Services\BundleCleanup` registers the `before_delete_post` hook in

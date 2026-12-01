@@ -191,8 +191,19 @@ download leaves nothing behind that would have to be removed.
 
 `story_manifest` post meta names every file a bundle holds.
 `Shorthand\Services\Files\Bundle::prune()` and `Bundle::delete()` work from it
-alone, so a file the manifest does not name can never be removed. Three rules
+alone, so a file the manifest does not name can never be removed. Four rules
 follow.
+
+A skip trusts the manifest only for the store it was written to.
+`Bundle::commit()` also writes `story_store`, the bundle's `path()` and
+`url()`. `Bundle::unpack()` passes the stored manifest to `Bundle::copy()` only
+when `story_store` equals the current `path()` and `url()`. Otherwise every file
+is written again. Without this rule, a republish after a store change, such as
+a sidecar turned on, skips every unchanged file, and the new store never gets
+them. The prune always uses the stored manifest, because the files it names may
+still be at `path()`. A failed copy keeps the old `story_store`, so the next
+publish still writes every file. `story_store` cannot see a store change that
+leaves both `path()` and `url()` the same.
 
 A failed copy records what it already wrote. `Bundle::copy()` attaches the
 entries written before the failure to its `WP_Error` as `partial_manifest`, and

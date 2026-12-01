@@ -370,6 +370,7 @@ For further support and feedback, contact help@shorthand.com.
 = 1.0.12 =
 
 - The third argument of the `theshed_post_process_body` and `theshed_post_process_head` filters is the document's path at the root of the story's folder in uploads again (`article.html`, `head.html`), not under `docs/{nonce}/` as in 1.0.8 to 1.0.11.
+- After a story's files move to another store, such as when a storage plugin is turned on, the next publish writes every file again. The first publish of each story after upgrading does the same, once.
 
 = 1.0.11 =
 

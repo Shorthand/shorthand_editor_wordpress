@@ -176,6 +176,143 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 	}
 
 	/**
+	 * The stamp records where the manifest's files went, and the base URL the
+	 * documents were written with.
+	 */
+	public function test_a_publish_records_the_store_it_wrote_to(): void {
+		$this->publish( 'pull1', array( 'article.html' => 'article' ) );
+
+		$this->assertSame(
+			array(
+				'path' => self::BUNDLE,
+				'url'  => 'https://example.test/wp-content/uploads/shorthand/7/aBc123',
+			),
+			get_post_meta( 7, 'story_store', true )
+		);
+	}
+
+	/**
+	 * A new store does not hold the unchanged files the old one does, so a
+	 * skip there would leave the story pointing at files that are not served.
+	 */
+	public function test_a_republish_to_a_new_url_writes_every_file(): void {
+		$entries = array(
+			'head.html'              => 'head',
+			'article.html'           => 'article',
+			'assets/media/photo.jpg' => 'binary',
+		);
+
+		$this->publish( 'pull1', $entries );
+		$this->uploads->reset_counts();
+
+		add_filter(
+			'theshed_get_story_url',
+			static function (): string {
+				return 'https://cdn.example.test/shorthand/7/aBc123';
+			}
+		);
+
+		$this->publish( 'pull2', $entries );
+
+		$this->assertSame( 3, $this->uploads->writes() );
+		$this->assertSame( 0, $this->uploads->deletes() );
+		$this->assertSame( 'https://cdn.example.test/shorthand/7/aBc123', get_post_meta( 7, 'story_store', true )['url'] );
+	}
+
+	public function test_a_republish_to_a_new_path_writes_every_file(): void {
+		$entries = array(
+			'article.html'           => 'article',
+			'assets/media/photo.jpg' => 'binary',
+		);
+
+		$this->publish( 'pull1', $entries );
+		$this->uploads->reset_counts();
+
+		tests_wp_set_upload_dir( 'gs://bucket/uploads', 'https://example.test/wp-content/uploads' );
+
+		$this->publish( 'pull2', $entries );
+
+		$this->assertSame( 2, $this->uploads->writes() );
+		$this->assertArrayHasKey( 'gs://bucket/uploads/shorthand/7/aBc123/assets/media/photo.jpg', $this->uploads->objects() );
+		$this->assertSame( 'gs://bucket/uploads/shorthand/7/aBc123', get_post_meta( 7, 'story_store', true )['path'] );
+	}
+
+	/**
+	 * A manifest from before the stamp existed may have been written to any
+	 * store, so it is trusted for nothing but the prune.
+	 */
+	public function test_a_manifest_with_no_stamp_writes_every_file(): void {
+		$entries = array(
+			'article.html'           => 'article',
+			'assets/media/photo.jpg' => 'binary',
+		);
+
+		$this->publish( 'pull1', $entries );
+		delete_post_meta( 7, 'story_store' );
+		$this->uploads->reset_counts();
+
+		$this->publish( 'pull2', $entries );
+
+		$this->assertSame( 2, $this->uploads->writes() );
+		$this->assertNotSame( '', get_post_meta( 7, 'story_store', true ) );
+	}
+
+	/**
+	 * The prune works from the real manifest, so a file that left the story is
+	 * still removed when the files are written again.
+	 */
+	public function test_a_file_that_left_the_story_is_deleted_after_a_store_change(): void {
+		$this->publish(
+			'pull1',
+			array(
+				'article.html'         => 'article',
+				'assets/media/old.jpg' => 'binary',
+			)
+		);
+		delete_post_meta( 7, 'story_store' );
+		$this->uploads->reset_counts();
+
+		$this->publish( 'pull2', array( 'article.html' => 'article' ) );
+
+		$this->assertSame( 1, $this->uploads->writes() );
+		$this->assertSame( 1, $this->uploads->deletes() );
+		$this->assertSame( array( self::BUNDLE . '/article.html' ), array_keys( $this->bundle_objects() ) );
+	}
+
+	/**
+	 * A copy that stops part way has not filled the new store, so the next
+	 * publish must not trust the manifest there either.
+	 */
+	public function test_a_failed_copy_keeps_the_old_stamp(): void {
+		$this->publish( 'pull1', array( 'article.html' => 'article' ) );
+
+		$stamp = get_post_meta( 7, 'story_store', true );
+
+		tests_wp_set_upload_dir( 'gs://bucket/uploads', 'https://example.test/wp-content/uploads' );
+		$this->uploads->fail_writes( new \WP_Error( 'file', 'Could not write the story file.' ), 1 );
+
+		$result = $this->publish(
+			'pull2',
+			array(
+				'article.html'           => 'article',
+				'assets/media/photo.jpg' => 'binary',
+			)
+		);
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( $stamp, get_post_meta( 7, 'story_store', true ) );
+
+		/* The written entry is merged into the manifest, so a prune still finds it. */
+		$names = array_keys( get_post_meta( 7, 'story_manifest', true ) );
+		$this->assertContains( 'article.html', $names );
+		foreach ( array_keys( $this->uploads->objects() ) as $path ) {
+			if ( 0 === strpos( $path, 'gs://bucket/uploads/shorthand/7/aBc123/' ) ) {
+				$this->assertContains( substr( $path, strlen( 'gs://bucket/uploads/shorthand/7/aBc123/' ) ), $names );
+			}
+		}
+	}
+
+	/**
 	 * The documents sit at the bundle root, at the paths the archive names.
 	 */
 	public function test_the_post_processing_filters_receive_the_document_paths(): void {
@@ -372,6 +509,7 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 		$this->assertSame( array(), $this->bundle_objects() );
 		$this->assertSame( 3, $this->uploads->deletes() );
 		$this->assertSame( '', get_post_meta( 7, 'story_manifest', true ) );
+		$this->assertSame( '', get_post_meta( 7, 'story_store', true ) );
 	}
 
 	/**
