@@ -585,6 +585,22 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 	}
 
 	/**
+	 * Any code can write `story_store`, and an object there must not stop the
+	 * delete before the bundle is pruned.
+	 */
+	public function test_deleting_goes_on_past_an_object_in_story_store(): void {
+		$post_api = $this->make_post_api();
+
+		$this->publish( 'pull1', array( 'article.html' => 'article' ), $post_api );
+		update_post_meta( 7, 'story_store', new \stdClass() );
+
+		$post_api->delete_story_bundle( 7, 'aBc123' );
+
+		$this->assertSame( array(), $this->bundle_objects() );
+		$this->assertSame( '', get_post_meta( 7, 'story_store', true ) );
+	}
+
+	/**
 	 * A delete cannot tell a file already gone from one the host refused, so
 	 * no false answer stops an unpublish.
 	 */

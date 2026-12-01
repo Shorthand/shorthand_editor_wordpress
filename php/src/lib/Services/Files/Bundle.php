@@ -416,9 +416,10 @@ class Bundle {
 	/**
 	 * The bundle path `story_store` recorded at the last successful publish.
 	 *
-	 * Meta can be written by any code, so the value is used only when it ends
-	 * in this bundle's own `/shorthand/{post_id}/{story_id}`. A delete rooted
-	 * there can reach no other story.
+	 * Meta can be written by any code, so the value is used only when it is an
+	 * array whose `path` is a string ending in this bundle's own
+	 * `/shorthand/{post_id}/{story_id}`. Any other value, an object included,
+	 * is no path. A delete rooted there can reach no other story.
 	 *
 	 * @return string|null The recorded path, or null when there is none to trust.
 	 */
@@ -426,7 +427,7 @@ class Bundle {
 		$stamp = get_post_meta( $this->post_id, self::STORE_META, true );
 		$tail  = '/shorthand/' . $this->post_id . '/' . $this->story_id;
 
-		if ( ! isset( $stamp['path'] ) || ! is_string( $stamp['path'] ) ) {
+		if ( ! is_array( $stamp ) || ! isset( $stamp['path'] ) || ! is_string( $stamp['path'] ) ) {
 			return null;
 		}
 
