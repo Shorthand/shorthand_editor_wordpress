@@ -509,7 +509,14 @@ class PostAPI {
 	}
 
 	/**
-	 * @return int|\WP_Error
+	 * Downloads and stores the task's next chunk, then asks cron to run the task again.
+	 *
+	 * A pull superseded while the chunk downloaded, by a newer publish or by
+	 * the post leaving publishing, discards the chunk and stops: it neither
+	 * writes progress nor asks for a retry.
+	 *
+	 * @param \Shorthand\Services\StoryUpdateTask $args Pull to download.
+	 * @return \WP_Error|null
 	 */
 	private function pull_story_chunk( StoryUpdateTask $args ) {
 		$bundle = $this->bundles->open( $args->post_id, $args->story_id );
@@ -534,6 +541,12 @@ class PostAPI {
 
 		if ( is_wp_error( $stored ) ) {
 			return $stored;
+		}
+
+		/* `$args->files` still names the chunk just stored, which `story_pulls` does not yet count. */
+		if ( ! $this->check_pull_story_status( $args ) ) {
+			$download->discard_chunk( $args->files );
+			return null;
 		}
 
 		$args->mark_chunk_downloaded();

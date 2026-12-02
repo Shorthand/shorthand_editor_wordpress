@@ -365,6 +365,10 @@ pull left behind: a chunk count per request nonce.
   temp file, which is deleted, so uploads holds nothing for it. A write to
   uploads that fails may leave part of the chunk, which the count does not
   cover, so `pull_story_chunk()` deletes it through `Download::discard_chunk()`.
+- A chunk superseded while it downloaded, by a newer publish or by the post
+  leaving publishing, is stored but not yet counted. `pull_story_chunk()`
+  checks the nonce again, deletes the chunk through `Download::discard_chunk()`
+  and returns `null`, so it writes no progress and schedules no retry.
 - `pull_story_cleanup()` deletes the chunks and drops the entry, on both a
   successful and a failed pull.
 
@@ -391,7 +395,9 @@ REST, WP-CLI and wp-cron are all covered. It needs no connection.
 `unpublish_story()` does four things:
 
 1. Deletes `story_version`, so the next publish pulls.
-2. Resets `story_update_nonce`, so a pull in flight stops at its next step.
+2. Resets `story_update_nonce`, so a pull in flight stops at its next step. A
+   chunk request already in flight discards its chunk when it returns; see
+   § "Pull tracking".
 3. Deletes `story_update_state`. `story_update_error` stays: a failed first
    publish sets it, then returns the post to draft.
 4. Calls `Bundle::invalidate()`, which marks `story_store` stale, so the next

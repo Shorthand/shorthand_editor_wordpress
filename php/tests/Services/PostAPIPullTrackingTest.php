@@ -68,6 +68,13 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 	 */
 	private $superseded = false;
 
+	/**
+	 * Runs inside a download request, as another request would while it is in flight.
+	 *
+	 * @var callable|null
+	 */
+	private $during_request = null;
+
 	/** @var string */
 	private $temp_root;
 
@@ -401,6 +408,30 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 	}
 
 	/**
+	 * Moving the post to draft while a chunk is in flight rotates the nonce
+	 * and clears progress. The worker must not store the chunk, write its
+	 * progress back to the draft, or ask cron to run it again.
+	 */
+	public function test_a_chunk_that_finishes_after_the_post_moves_to_draft_is_discarded(): void {
+		$task           = $this->begin_pull();
+		$task->file_url = 'https://api.example.test/file/1';
+		$task->size     = 3 * 1024 * 1024 * StoryUpdateTask::CHUNK_SIZE_MB;
+
+		$post_api              = $this->make_post_api();
+		$this->during_request  = function () use ( $post_api ): void {
+			$post_api->unpublish_story( 7, 'aBc123' );
+		};
+		$this->chunk_responses = array( array( 'response' => array( 'code' => 206 ) ) );
+
+		$result = $post_api->pull_story_cron( $task );
+
+		$this->assertNull( $result, 'A retry was scheduled for a cancelled pull.' );
+		$this->assertSame( array(), $this->uploads->objects() );
+		$this->assertSame( '', get_post_meta( 7, 'story_update_state', true ) );
+		$this->assertSame( array( $task->request_nonce => 0 ), get_post_meta( 7, 'story_pulls', true ) );
+	}
+
+	/**
 	 * `wp_tempnam()` answers with a path even where it made no file. Requested
 	 * anyway, the download fails as "Shorthand is not available", which sends
 	 * the author after the wrong fault.
@@ -572,6 +603,10 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 
 				if ( $this->superseded ) {
 					tests_wp_set_post_meta( 7, 'story_update_nonce', 'newer' );
+				}
+
+				if ( null !== $this->during_request ) {
+					( $this->during_request )();
 				}
 
 				$body = $this->archive;
