@@ -360,15 +360,17 @@ pull left behind: a chunk count per request nonce.
 - `pull_story_begin()` sweeps every entry, deleting chunk `0` to `{count-1}` by
   name, then records its own. The sweep runs before the new pull writes
   anything, so an entry that shares the new nonce holds only stale chunks.
-- `pull_story_chunk()` raises the recorded count after each chunk is stored.
+- `pull_story_chunk()` raises the recorded count after each chunk is stored
+  and the nonce check passes.
   A chunk request that fails or returns other than `206` wrote only its local
   temp file, which is deleted, so uploads holds nothing for it. A write to
   uploads that fails may leave part of the chunk, which the count does not
   cover, so `pull_story_chunk()` deletes it through `Download::discard_chunk()`.
 - A chunk superseded while it downloaded, by a newer publish or by the post
   leaving publishing, is stored but not yet counted. `pull_story_chunk()`
-  checks the nonce again, deletes the chunk through `Download::discard_chunk()`
-  and returns `null`, so it writes no progress and schedules no retry.
+  checks the nonce again, clears progress, deletes the chunk through
+  `Download::discard_chunk()` and returns `null`, so it schedules no retry.
+  See § "Cancelling a chunk in flight".
 - `pull_story_cleanup()` deletes the chunks and drops the entry, on both a
   successful and a failed pull.
 
@@ -384,6 +386,39 @@ A process that dies during a chunk request runs neither path. Its local temp
 file is left for the system to clear. A process that dies while writing the
 chunk to uploads leaves that chunk, named by no entry.
 
+### Cancelling a chunk in flight
+
+A cancel never leaves a post showing the progress of a cancelled pull. The
+cancel runs in another request, and post meta has no compare-and-set, so the
+guarantee comes from the order of the writes on each side.
+
+`pull_story_chunk()`, after a chunk is stored:
+
+1. Writes progress, "Saving story to WordPress".
+2. Checks `story_update_nonce`. On a new nonce it clears progress, deletes
+   the chunk and returns `null`.
+3. Records the chunk in `story_pulls`, then asks cron for a retry.
+
+`unpublish_story()`:
+
+1. Resets `story_update_nonce`.
+2. Clears `story_update_state`.
+
+If step 2 of `pull_story_chunk()` reads the old nonce, the cancel had not
+started, so its clear runs after the progress write. If it reads the new
+nonce, the worker clears progress itself. Either way no progress is left.
+
+A cancel that lands after the check lets the worker record the chunk and
+schedule one retry. The retry sees the new nonce and stops at once. The chunk
+stays counted, and the next sweep deletes it.
+
+A worker superseded by a newer publish can clear the new pull's
+"Requesting story from Shorthand". The new pull writes progress again at its
+next chunk.
+
+Changing either order brings back a post stuck at "Saving story to
+WordPress".
+
 ## Leaving publishing
 
 When a story post moves from `publish` or `future` to any other status,
@@ -397,7 +432,7 @@ REST, WP-CLI and wp-cron are all covered. It needs no connection.
 1. Deletes `story_version`, so the next publish pulls.
 2. Resets `story_update_nonce`, so a pull in flight stops at its next step. A
    chunk request already in flight discards its chunk when it returns; see
-   § "Pull tracking".
+   § "Cancelling a chunk in flight". The reset must come before step 3.
 3. Deletes `story_update_state`. `story_update_error` stays: a failed first
    publish sets it, then returns the post to draft.
 4. Calls `Bundle::invalidate()`, which marks `story_store` stale, so the next
@@ -416,8 +451,10 @@ Permanently deleting a story post runs
 `Shorthand\Services\PostAPI::delete_story_bundle()`, which opens the bundle and
 calls `Shorthand\Services\Files\Bundle::delete()`. First the chunks of every
 pull still in flight, as `story_pulls` records them, are deleted, because
-WordPress drops that record with the post. A chunk event already running may
-still write one more chunk after this. Then every file the manifest
+WordPress drops that record with the post. A chunk event already running
+finds no nonce once WordPress has dropped the post meta, and deletes its
+chunk. Only a chunk that passes its nonce check between the sweep and that
+drop is left behind. Then every file the manifest
 names is deleted, then the manifest and `story_store`. The manifest is the
 record on every host. The one fallback is for a story last published by 1.0.7
 or earlier, which has `story_body` and no manifest, or whose failed first

@@ -432,6 +432,74 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 	}
 
 	/**
+	 * The worker writes progress, then checks the nonce. A move to draft
+	 * between the two is seen by the check, which clears the progress.
+	 */
+	public function test_a_move_to_draft_after_the_progress_write_clears_it(): void {
+		$task           = $this->begin_pull();
+		$task->file_url = 'https://api.example.test/file/1';
+		$task->size     = 3 * 1024 * 1024 * StoryUpdateTask::CHUNK_SIZE_MB;
+
+		$post_api = $this->make_post_api();
+		$this->unpublish_at( $post_api, 'story_update_state' );
+		$this->chunk_responses = array( array( 'response' => array( 'code' => 206 ) ) );
+
+		$result = $post_api->pull_story_cron( $task );
+
+		$this->assertNull( $result, 'A retry was scheduled for a cancelled pull.' );
+		$this->assertSame( array(), $this->uploads->objects() );
+		$this->assertSame( '', get_post_meta( 7, 'story_update_state', true ) );
+		$this->assertSame( array( $task->request_nonce => 0 ), get_post_meta( 7, 'story_pulls', true ) );
+	}
+
+	/**
+	 * A move to draft after the nonce check clears the progress the worker
+	 * wrote, because it resets the nonce first. The retry then stops at once.
+	 */
+	public function test_a_move_to_draft_after_the_nonce_check_leaves_no_progress(): void {
+		$task           = $this->begin_pull();
+		$task->file_url = 'https://api.example.test/file/1';
+		$task->size     = 3 * 1024 * 1024 * StoryUpdateTask::CHUNK_SIZE_MB;
+
+		$post_api = $this->make_post_api();
+		$this->unpublish_at( $post_api, 'story_pulls' );
+		$this->chunk_responses = array( array( 'response' => array( 'code' => 206 ) ) );
+
+		$result = $post_api->pull_story_cron( $task );
+
+		$this->assertSame( 'retry', $result->get_error_code() );
+		$this->assertSame( '', get_post_meta( 7, 'story_update_state', true ) );
+		$this->assertSame( array( $task->request_nonce => 1 ), get_post_meta( 7, 'story_pulls', true ), 'The stored chunk is counted, so the next sweep removes it.' );
+
+		$this->assertNull( $post_api->pull_story_cron( $task ) );
+		$this->assertSame( '', get_post_meta( 7, 'story_update_state', true ) );
+	}
+
+	/**
+	 * Moves the post to draft once, when the worker next writes `$meta_key`.
+	 *
+	 * @param \Shorthand\Services\PostAPI $post_api PostAPI that cancels the pull.
+	 * @param string                      $meta_key Post meta key whose write triggers the move.
+	 */
+	private function unpublish_at( PostAPI $post_api, string $meta_key ): void {
+		$done = false;
+
+		add_action(
+			'updated_post_meta',
+			function ( $meta_id, $post_id, $key ) use ( $post_api, $meta_key, &$done ): void {
+				if ( $done || $key !== $meta_key ) {
+					return;
+				}
+
+				$done = true;
+				$post_api->unpublish_story( 7, 'aBc123' );
+			},
+			10,
+			3
+		);
+	}
+
+	/**
 	 * `wp_tempnam()` answers with a path even where it made no file. Requested
 	 * anyway, the download fails as "Shorthand is not available", which sends
 	 * the author after the wrong fault.

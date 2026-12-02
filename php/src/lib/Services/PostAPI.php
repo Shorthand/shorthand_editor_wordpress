@@ -512,8 +512,13 @@ class PostAPI {
 	 * Downloads and stores the task's next chunk, then asks cron to run the task again.
 	 *
 	 * A pull superseded while the chunk downloaded, by a newer publish or by
-	 * the post leaving publishing, discards the chunk and stops: it neither
-	 * writes progress nor asks for a retry.
+	 * the post leaving publishing, discards the chunk, clears its progress and
+	 * stops without asking for a retry.
+	 *
+	 * Progress is written before the nonce is checked, and
+	 * `unpublish_story()` resets the nonce before it clears progress. So
+	 * either this check sees the new nonce, or the cancel clears this write.
+	 * No order of the two requests leaves the post showing a cancelled pull.
 	 *
 	 * @param \Shorthand\Services\StoryUpdateTask $args Pull to download.
 	 * @return \WP_Error|null
@@ -543,19 +548,22 @@ class PostAPI {
 			return $stored;
 		}
 
-		/* `$args->files` still names the chunk just stored, which `story_pulls` does not yet count. */
-		if ( ! $this->check_pull_story_status( $args ) ) {
-			$download->discard_chunk( $args->files );
-			return null;
-		}
+		/* `story_pulls` does not count this chunk until the nonce check passes. */
+		$chunk = $args->files;
 
 		$args->mark_chunk_downloaded();
-
-		$this->record_story_pull( $args->post_id, $args->request_nonce, $args->files );
 
 		$progress = $args->get_progress_percent( 90 );
 
 		$this->set_story_update_progress( $args->post_id, new StorySyncProgress( $progress, 'Saving story to WordPress' ) );
+
+		if ( ! $this->check_pull_story_status( $args ) ) {
+			$this->set_story_update_progress( $args->post_id );
+			$download->discard_chunk( $chunk );
+			return null;
+		}
+
+		$this->record_story_pull( $args->post_id, $args->request_nonce, $args->files );
 
 		return new WP_Error( 'retry', 'Request further file data', 0 );
 	}
@@ -1225,6 +1233,8 @@ class PostAPI {
 	 */
 	public function unpublish_story( int $post_id, string $story_id ): void {
 		$this->set_post_story_version( $post_id, null );
+
+		/* Nonce first: `pull_story_chunk()` relies on this order to leave no stale progress. */
 		$this->reset_story_pull_request_nonce( $post_id );
 		$this->set_story_update_progress( $post_id );
 

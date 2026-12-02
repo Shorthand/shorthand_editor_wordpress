@@ -989,6 +989,10 @@ function update_post_meta( int $post_id, string $meta_key, $meta_value ): bool {
 	$GLOBALS['tests_wp_state']['post_meta'][ $post_id ][ $meta_key ] = is_string( $meta_value )
 		? stripslashes( $meta_value )
 		: $meta_value;
+
+	/* Core fires `added_post_meta` for a new key instead; one hook is enough here. */
+	do_action( 'updated_post_meta', 0, $post_id, $meta_key, $meta_value );
+
 	return true;
 }
 
