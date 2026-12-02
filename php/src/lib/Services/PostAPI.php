@@ -495,6 +495,8 @@ class PostAPI {
 	 *
 	 * Those chunks sit at paths this release cannot resume from, so the task
 	 * restarts its download and they are removed once, here.
+	 *
+	 * @param \Shorthand\Services\StoryUpdateTask $args Task whose old chunks are counted in 'stale_chunks'.
 	 */
 	private function discard_legacy_chunks( StoryUpdateTask $args ): void {
 		$bundle = $this->bundles->open( $args->post_id, $args->story_id );
