@@ -445,7 +445,7 @@ did not write one.
 
 ## Rejected designs
 
-Neither of these is present in the code.
+None of these is present in the code.
 
 - **Versioned bundle directories.** A fresh directory per publish makes every
   file new, which defeats the copy diff at step 5. Versioning the documents
