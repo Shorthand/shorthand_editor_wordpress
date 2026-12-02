@@ -29,10 +29,7 @@ class LeavePublishingTest extends WP_UnitTestCase {
 		update_post_meta(
 			$post_id,
 			'story_store',
-			array(
-				'path' => $path,
-				'url'  => $url,
-			)
+			array( 'url' => $url )
 		);
 
 		wp_update_post(
@@ -45,7 +42,6 @@ class LeavePublishingTest extends WP_UnitTestCase {
 		$this->assertFileExists( $file );
 		$this->assertSame(
 			array(
-				'path'  => $path,
 				'url'   => $url,
 				'stale' => true,
 			),

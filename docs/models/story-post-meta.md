@@ -20,7 +20,7 @@ rendered page is built from `story_body`.
 | `story_head` | string | Rendered `<head>` markup, asset URLs rewritten |
 | `story_body` | string | Rendered article markup, asset URLs rewritten |
 | `story_manifest` | object | Name, size, and CRC32 per bundle file |
-| `story_store` | object | Bundle path and URL when `story_manifest` was last fully written |
+| `story_store` | object | Bundle URL when `story_manifest` was last fully written |
 | `story_update_nonce` | string | Nonce of the in-flight pull |
 | `story_update_state` | object | Progress of the in-flight pull |
 | `story_pulls` | object | Download chunks awaiting cleanup |
@@ -79,35 +79,36 @@ listing; see `legacy_cleanup` in `story_store`.
 The key is written only after a successful copy, and is the only record of
 what the bundle holds. It says what to skip on republish, what to delete when
 the story changes, and what to remove when the post is deleted. It says what
-to skip only when `story_store` matches the bundle's current path and URL.
+to skip only when `story_store` matches the bundle's current URL.
 Nothing lists the bundle directory. See `docs/services/file-system.md`.
 
 ## story_store
 
-The store the stored `story_manifest` was written to: the bundle's `path()`
-and `url()` at the last successful publish.
+The store the stored `story_manifest` was written to: the bundle's `url()` at
+the last successful publish.
 
 ```php
 array(
-    'path' => '/var/www/wp-content/uploads/shorthand/42/aBc123',
-    'url'  => 'https://example.com/wp-content/uploads/shorthand/42/aBc123',
+    'url' => 'https://example.com/wp-content/uploads/shorthand/42/aBc123',
 )
 ```
 
 A republish skips an unchanged file only when this value equals the bundle's
-current `path()` and `url()`. Otherwise every file is written again, and the
-new value is stored. Both fields count: a sidecar may change only the URL, or
-only the path. A destination added with the same path and URL, such as a
-bucket in WP Stateless backup mode, is not a change: copying existing files
-there is the admin's job.
+current `url()`. Otherwise every file is written again, and the new value is
+stored. A new uploads base or a new destination under the same URL is not a
+change: keeping each file at the same path inside uploads is the admin's job.
+No path is stored, because the bundle path is always the uploads base plus
+`shorthand/{post_id}/{story_id}`. A value written by an earlier build may
+still hold `path`. It then matches no `stamp()`, so the next publish writes
+every file once, and nothing reads `path`.
 
 `url` is also the base written into `story_head` and `story_body` at that
 publish.
 
 A value with `stale` set to `true` also means copy every file.
 `Bundle::invalidate()` sets it when the post leaves `publish` or `future`, so
-that publishing again writes every file. `path` stays, because `Bundle::delete()`
-reads it. The next publish replaces the whole value.
+that publishing again writes every file. The next publish replaces the whole
+value.
 
 An absent `story_store` means copy every file. That is the state after
 upgrading from a plugin version that did not write one, and it needs no
@@ -117,13 +118,10 @@ Written by `Shorthand\Services\Files\Bundle::commit()`, together with
 `story_manifest`. A failed copy to another store first adds `'incomplete' =>
 true` to the old `story_store`, then merges its writes into `story_manifest`.
 The merged checksums describe the other store, so the mark keeps any later
-publish from skipping on them. The old `path` stays, for cleanup.
+publish from skipping on them.
 
-`Bundle::delete()` removes the manifest's files at the current path. It
-deletes at `path` here too only when that is exactly the bundle under the base
-the `theshed_previous_uploads_basedir` filter names. A database clone keeps
-this key, so by default the recorded path is never deleted. Then it removes
-both keys.
+`Bundle::delete()` removes the manifest's files at the current path only, then
+removes both keys.
 
 ### story_store legacy_cleanup
 

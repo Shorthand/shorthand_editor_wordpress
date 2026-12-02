@@ -109,7 +109,7 @@ different meaning.
 4. The archive is unpacked into the staging directory.
 5. The unpacked tree is copied into the bundle directory, skipping files whose
    name, size, and CRC32 match the stored manifest. A file is skipped only
-   when `story_store` matches the bundle's current path and URL; otherwise
+   when `story_store` matches the bundle's current URL; otherwise
    every file is written.
 6. Files present in the manifest but absent from the archive are deleted. The
    staging directory goes with them.
@@ -423,10 +423,9 @@ record on every host. The one fallback is for a story last published by 1.0.7
 or earlier, which has `story_body` and no manifest, or whose failed first
 republish marked `story_store` with `legacy_cleanup`: on local disk only, its
 bundle directory is walked and each file deleted. See § "A legacy story after a
-republish" in `docs/services/file-system.md`. When `story_store` recorded
-another path for the bundle, such as before a move with no publish since, the
-files are deleted there too, but only when the site names its former uploads
-base through `theshed_previous_uploads_basedir`. See
+republish" in `docs/services/file-system.md`. Files are deleted at the
+current bundle path only. Files left under an earlier uploads base are the
+admin's. See § "A new uploads base under the same URL" in
 `docs/services/file-system.md`.
 
 `Shorthand\Services\BundleCleanup` registers the `before_delete_post` hook in

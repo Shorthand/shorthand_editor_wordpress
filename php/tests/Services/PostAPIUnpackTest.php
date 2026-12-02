@@ -177,17 +177,14 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 	}
 
 	/**
-	 * The stamp records where the manifest's files went, and the base URL the
-	 * documents were written with.
+	 * The stamp records the base URL the documents were written with. The
+	 * path is not stored.
 	 */
 	public function test_a_publish_records_the_store_it_wrote_to(): void {
 		$this->publish( 'pull1', array( 'article.html' => 'article' ) );
 
 		$this->assertSame(
-			array(
-				'path' => self::BUNDLE,
-				'url'  => 'https://example.test/wp-content/uploads/shorthand/7/aBc123',
-			),
+			array( 'url' => 'https://example.test/wp-content/uploads/shorthand/7/aBc123' ),
 			get_post_meta( 7, 'story_store', true )
 		);
 	}
@@ -220,22 +217,23 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 		$this->assertSame( 'https://cdn.example.test/shorthand/7/aBc123', get_post_meta( 7, 'story_store', true )['url'] );
 	}
 
-	public function test_a_republish_to_a_new_path_writes_every_file(): void {
+	/**
+	 * A new uploads base under the same URL serves the same files only once
+	 * the admin has put them there, so the move is not a change of store.
+	 */
+	public function test_a_republish_to_a_new_path_at_the_same_url_skips_unchanged_files(): void {
 		$entries = array(
 			'article.html'           => 'article',
 			'assets/media/photo.jpg' => 'binary',
 		);
 
 		$this->publish( 'pull1', $entries );
-		$this->uploads->reset_counts();
 
 		tests_wp_set_upload_dir( 'gs://bucket/uploads', 'https://example.test/wp-content/uploads' );
 
 		$this->publish( 'pull2', $entries );
 
-		$this->assertSame( 2, $this->uploads->writes() );
-		$this->assertArrayHasKey( 'gs://bucket/uploads/shorthand/7/aBc123/assets/media/photo.jpg', $this->uploads->objects() );
-		$this->assertSame( 'gs://bucket/uploads/shorthand/7/aBc123', get_post_meta( 7, 'story_store', true )['path'] );
+		$this->assertArrayNotHasKey( 'gs://bucket/uploads/shorthand/7/aBc123/assets/media/photo.jpg', $this->uploads->objects() );
 	}
 
 	/**
@@ -315,7 +313,7 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 	}
 
 	/**
-	 * The files stay, so the stamp keeps the path `delete()` reads.
+	 * The files stay, and the stamp stops matching any store.
 	 */
 	public function test_leaving_publishing_keeps_the_files_and_the_recorded_store(): void {
 		$this->publish( 'pull1', array( 'article.html' => 'article' ) );
@@ -327,7 +325,6 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 		$this->assertSame( array( self::BUNDLE . '/article.html' ), array_keys( $this->bundle_objects() ) );
 		$this->assertSame(
 			array(
-				'path'  => self::BUNDLE,
 				'url'   => 'https://example.test/wp-content/uploads/shorthand/7/aBc123',
 				'stale' => true,
 			),
@@ -392,15 +389,14 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 
 	/**
 	 * A copy that stops part way has not filled the new store, so the next
-	 * publish must not trust the manifest there either. The old path is kept
-	 * for cleanup.
+	 * publish must not trust the manifest there either.
 	 */
-	public function test_a_failed_copy_to_a_new_path_marks_the_old_stamp_incomplete(): void {
+	public function test_a_failed_copy_to_a_new_store_marks_the_old_stamp_incomplete(): void {
 		$this->publish( 'pull1', array( 'article.html' => 'article' ) );
 
 		$stamp = get_post_meta( 7, 'story_store', true );
 
-		tests_wp_set_upload_dir( 'gs://bucket/uploads', 'https://example.test/wp-content/uploads' );
+		tests_wp_set_upload_dir( 'gs://bucket/uploads', 'https://storage.example.test/bucket/uploads' );
 		$this->uploads->fail_writes( new \WP_Error( 'file', 'Could not write the story file.' ), 1 );
 
 		$result = $this->publish(
@@ -426,7 +422,7 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 
 	/**
 	 * The manifest merged after a failed copy holds checksums of files
-	 * written to the new path. Back at the old path those bytes were never
+	 * written to the new store. Back in the old store those bytes were never
 	 * written, so the retry must write every file.
 	 */
 	public function test_a_retry_after_a_failed_move_and_a_rollback_writes_the_new_bytes(): void {
@@ -443,7 +439,7 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 			'assets/media/photo.jpg' => 'new photo',
 		);
 
-		tests_wp_set_upload_dir( 'gs://bucket/uploads', 'https://example.test/wp-content/uploads' );
+		tests_wp_set_upload_dir( 'gs://bucket/uploads', 'https://storage.example.test/bucket/uploads' );
 		$this->uploads->fail_writes( new \WP_Error( 'file', 'Could not write the story file.' ), 1 );
 		$this->publish( 'pull2', $export );
 
@@ -662,63 +658,11 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 	}
 
 	/**
-	 * After a move with no publish since, every file is still at the path
-	 * `story_store` recorded. The site names its former base, so the delete
-	 * goes there too.
+	 * Earlier builds, or any other code, may have written a path into
+	 * `story_store`. It is never a place to delete from.
 	 */
-	public function test_deleting_after_a_move_removes_the_files_at_the_recorded_path(): void {
+	public function test_deleting_ignores_a_path_in_story_store(): void {
 		$post_api = $this->make_post_api();
-		$this->name_previous_basedir( 'vip://wp-content/uploads' );
-
-		$this->publish(
-			'pull1',
-			array(
-				'article.html'           => 'article',
-				'assets/media/photo.jpg' => 'binary',
-			),
-			$post_api
-		);
-
-		tests_wp_set_upload_dir( 'gs://bucket/uploads', 'https://example.test/wp-content/uploads' );
-
-		$post_api->delete_story_bundle( 7, 'aBc123' );
-
-		$this->assertSame( array(), $this->bundle_objects() );
-	}
-
-	/**
-	 * A copy that fails after a move leaves files at both paths, and the
-	 * merged manifest names them all.
-	 */
-	public function test_deleting_after_a_failed_copy_to_a_new_path_removes_both_copies(): void {
-		$this->name_previous_basedir( 'vip://wp-content/uploads' );
-		$this->publish( 'pull1', array( 'article.html' => 'article' ) );
-
-		tests_wp_set_upload_dir( 'gs://bucket/uploads', 'https://example.test/wp-content/uploads' );
-		$this->uploads->fail_writes( new \WP_Error( 'file', 'Could not write the story file.' ), 1 );
-
-		$this->publish(
-			'pull2',
-			array(
-				'article.html'           => 'article',
-				'assets/media/photo.jpg' => 'binary',
-			)
-		);
-		$this->assertArrayHasKey( 'gs://bucket/uploads/shorthand/7/aBc123/article.html', $this->uploads->objects() );
-
-		$this->make_post_api()->delete_story_bundle( 7, 'aBc123' );
-
-		$this->assertSame( array(), $this->bundle_objects() );
-		$this->assertArrayNotHasKey( 'gs://bucket/uploads/shorthand/7/aBc123/article.html', $this->uploads->objects() );
-	}
-
-	/**
-	 * Meta can be written by any code, so a recorded path outside this
-	 * bundle's own folder is never a place to delete from.
-	 */
-	public function test_deleting_ignores_a_recorded_path_outside_the_bundle(): void {
-		$post_api = $this->make_post_api();
-		$this->name_previous_basedir( 'vip://wp-content/uploads' );
 
 		$this->publish( 'pull1', array( 'article.html' => 'article' ), $post_api );
 		$this->uploads->put( 'vip://wp-content/uploads/other/article.html', 'other' );
@@ -740,8 +684,7 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 	/**
 	 * A database clone keeps `story_store`, the post ID and the story ID. A
 	 * staging site that can write to production's uploads must not delete
-	 * production's files, so with no former base named, the recorded path is
-	 * left alone.
+	 * production's files, so only the staging site's own `path()` is pruned.
 	 */
 	public function test_deleting_on_a_cloned_site_leaves_the_files_at_the_recorded_path(): void {
 		$post_api = $this->make_post_api();
@@ -1152,20 +1095,6 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 		$this->publish( 'pull2', array( 'assets/media/photo.jpg' => 'second' ) );
 
 		$this->assertNull( $this->make_post_api()->get_story_update_warning( 7 ) );
-	}
-
-	/**
-	 * Names the uploads base this site used before a move, as a deployment does.
-	 *
-	 * @param string $basedir Former uploads base.
-	 */
-	private function name_previous_basedir( string $basedir ): void {
-		add_filter(
-			'theshed_previous_uploads_basedir',
-			static function () use ( $basedir ): string {
-				return $basedir;
-			}
-		);
 	}
 
 	/**

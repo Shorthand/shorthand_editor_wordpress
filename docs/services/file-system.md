@@ -227,22 +227,18 @@ alone, so a file the manifest does not name can never be removed. Four rules
 follow.
 
 A skip trusts the manifest only for the store it was written to.
-`Bundle::commit()` also writes `story_store`, the bundle's `path()` and
-`url()`. `Bundle::unpack()` passes the stored manifest to `Bundle::copy()` only
-when `story_store` equals the current `path()` and `url()`. Otherwise every file
-is written again. Without this rule, a republish after a store change, such as
-a sidecar turned on, skips every unchanged file, and the new store never gets
-them. The prune always uses the stored manifest, because the files it names may
-still be at `path()`. A failed copy to another store marks the old
-`story_store` with `incomplete` before it merges the files it wrote into the
-manifest. Those checksums describe files in the new store, so the mark stops
-any later publish, at either path, from trusting them; the next
-`Bundle::commit()` replaces the stamp. A store change that keeps `path()` and
-`url()`, such as WP Stateless backup mode adding a bucket, is not seen on
-purpose. A publish writes `url()` into the story's HTML, so the plugin owns
-the files at `url()`. Copying existing story files to a new destination is the
-admin's job, as for any other upload. Returning a post to draft and publishing
-it again writes every file of one story.
+`Bundle::commit()` also writes `story_store`, the bundle's `url()`.
+`Bundle::unpack()` passes the stored manifest to `Bundle::copy()` only when
+`story_store` equals the current `url()`. Otherwise every file is written
+again. Without this rule, a republish after a change of URL, such as a sidecar
+that serves from a bucket turned on, skips every unchanged file, and the new
+store never gets them. The prune always uses the stored manifest, because the
+files it names may still be at `path()`. A failed copy to another store marks
+the old `story_store` with `incomplete` before it merges the files it wrote
+into the manifest. Those checksums describe files in the new store, so the
+mark stops any later publish, in either store, from trusting them; the next
+`Bundle::commit()` replaces the stamp. A store change that keeps `url()` is
+not seen on purpose. See the section "A new uploads base under the same URL".
 
 A failed copy records what it already wrote. `Bundle::copy()` attaches the
 entries written before the failure to its `WP_Error` as `partial_manifest`, and
@@ -269,45 +265,47 @@ This is how an editor forces a full republish. The files are not deleted.
 `Shorthand\Services\BundleCleanup` hooks `transition_post_status` in every
 request. When a story post moves from `publish` or `future` to any other
 status, it calls `Shorthand\Services\PostAPI::unpublish_story()`, which calls
-`Bundle::invalidate()`. That adds `stale` to `story_store` and keeps its
-`path`. A stale stamp equals no `stamp()`, so the next `Bundle::unpack()` skips
-nothing, and the next `Bundle::commit()` writes a fresh stamp. The prune still
-uses the stored manifest, so files that left the story are still removed.
-`Bundle::delete()` reads only `path`, so it is unaffected.
+`Bundle::invalidate()`. That adds `stale` to `story_store`. A stale stamp
+equals no `stamp()`, so the next `Bundle::unpack()` skips nothing, and the next
+`Bundle::commit()` writes a fresh stamp. The prune still uses the stored
+manifest, so files that left the story are still removed. `Bundle::delete()`
+does not read `story_store`, so it is unaffected.
 
 The publish after that one skips unchanged files again. A story with no
 `story_store` gets none: without a stamp, every file is written anyway.
 
-## Files left at an old bundle path
+## A new uploads base under the same URL
 
-A move is a change of a bundle's `path()` between two publishes, for example a
-new uploads `basedir`. `story_store` post meta holds the `path()` of the last
-successful publish.
+A change of uploads base that keeps `url()` is not a change of store. Keeping
+each story file at the same path inside uploads is the admin's job. The plugin
+stores no bundle path and deletes nowhere but the current `path()`.
 
-`Bundle::delete()` removes the manifest's files at the current `path()`. With
-no successful publish since a move, every file is still at the path
-`story_store` recorded, and a failed copy may have left some at both. The
-delete goes to the recorded path too only when the site names its former
-uploads base through the `theshed_previous_uploads_basedir` filter, and the
-recorded path is exactly that base plus `/shorthand/{post_id}/{story_id}`.
+A publish writes `url()` into the story's HTML, so the plugin owns the files
+at `url()`. When the base moves under the same URL, the web server serves that
+URL from the new base, so the story works only once the admin has put its
+files there. When the URL changes too, the admin copies the files and replaces
+the URLs in the story HTML. Either way the files end up at
+`path()`, which is always the uploads base plus
+`/shorthand/{post_id}/{story_id}`. So `story_store` holds only `url()`, and
+`Bundle::unpack()` goes on skipping unchanged files after such a move. The
+same holds when a sidecar adds a destination under the same URL, such as
+WP Stateless backup mode adding a bucket.
 
-No base is named by default, because a database clone keeps `story_store`, the
-post ID and the story ID. A staging site that can write to production's uploads
-would otherwise delete production's files on its first permanent delete. A
-deployment that moved its uploads directory adds the filter and returns the old
-base. Without it, a moved bundle with no publish since is left as an orphan.
+`Bundle::delete()` and the prune remove files at the current `path()` only.
+Files left under an earlier base belong to the admin who moved it, with the
+rest of the old uploads directory. Three reasons:
 
-A republish after a move leaves the files at the old path as orphans, on
-purpose. The prune runs only at the current `path()`, and `Bundle::commit()`
-then replaces `story_store`, so nothing names the old files after that.
+- A database clone, such as staging, keeps the post meta. A recorded path
+  would let a staging site that can write to production's uploads delete
+  production's files.
+- On release-directory deploys, such as Trellis or Capistrano, `basedir`
+  changes on every deploy while each release's uploads is a link to one shared
+  directory. The old and new paths name the same files, so deleting the old
+  path would delete the live story's files.
+- An orphan is the cheaper failure.
 
-The reason is release-directory deploys, such as Trellis or Capistrano. There,
-`basedir` changes on every deploy while each release's uploads is a link to one
-shared directory, so the old and new paths name the same files. Deleting the
-old path after the copy would delete what the copy just wrote. Deleting it
-before the copy would leave the live story with no files when the copy fails.
-An orphan is the cheaper failure. Keeping every former `story_store` for a
-later delete would grow by one entry per deploy, so it is not done.
+Returning a post to draft and publishing it again writes every file of one
+story. See the section "Forcing a full republish".
 
 ## Archive entry names
 
@@ -377,18 +375,14 @@ case, they fire only for names that differ by `.` or empty segments.
 
 WP Stateless support is not in this plugin and will not be. A sidecar plugin
 redirects, mirrors, or annotates uploads by decorating the `Uploads`
-interface, not by hooking individual operations. The coupling is the four
-named things in the table; nothing else crosses the boundary. A sidecar uses
-`Uploads`, `theshed_uploads` and `theshed_get_story_url`.
-`theshed_previous_uploads_basedir` is for the
-deployment that moved a site's uploads, not for a sidecar.
+interface, not by hooking individual operations. The coupling is the three
+named things in the table; nothing else crosses the boundary.
 
 | Item | Owner | Shape |
 | --- | --- | --- |
 | `Shorthand\Services\Files\Uploads` | This plugin | Interface, five methods. Public from 1.0.12: a change to a signature, or a new method, is a breaking change to the sidecar and needs a major version note here |
 | `theshed_uploads` | This plugin | Filter, applied once per request on the first file operation, through `LazyUploads`. Add it before `init`. Receives the default `WpUploads`; must return an `Uploads` |
 | `theshed_get_story_url` | This plugin | Filter, already applied in `Bundle::url()`. Receives the local bundle URL; returns the URL a browser should use |
-| `theshed_previous_uploads_basedir` | The deployment, not a sidecar | Filter, applied in `Bundle::delete()`. Receives `''`; returns the uploads base this site used before a move. See the section "Files left at an old bundle path" |
 
 `theshed_uploads` covers every operation `Uploads` exposes, download chunks
 included. `PostAPI::pull_story_chunk()` has the HTTP transport stream each

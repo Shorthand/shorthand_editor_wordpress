@@ -33,7 +33,7 @@ class Bundle {
 
 	/**
 	 * Post meta holding the store the stored manifest was written to: the
-	 * bundle's `path()` and `url()` at that publish.
+	 * bundle's `url()` at that publish.
 	 */
 	const STORE_META = 'story_store';
 
@@ -124,10 +124,9 @@ class Bundle {
 	/**
 	 * Makes the next publish write every file, as a change of store does.
 	 *
-	 * Marks `story_store` stale and keeps its path, which `delete()` still
-	 * reads. A stale stamp matches no store, so `unpack()` skips nothing,
-	 * and the next `commit()` replaces it. With no stamp every file is
-	 * written anyway, so none is made.
+	 * Marks `story_store` stale. A stale stamp matches no store, so
+	 * `unpack()` skips nothing, and the next `commit()` replaces it. With no
+	 * stamp every file is written anyway, so none is made.
 	 */
 	public function invalidate(): void {
 		$stamp = get_post_meta( $this->post_id, self::STORE_META, true );
@@ -150,21 +149,19 @@ class Bundle {
 	}
 
 	/**
-	 * Where the bundle is now: the store its files go to, and the base URL
-	 * written into `story_head` and `story_body`.
+	 * Where the bundle is now: the base URL written into `story_head` and
+	 * `story_body`.
 	 *
-	 * A destination a sidecar adds while keeping the path and URL, as WP
-	 * Stateless backup mode does, is not a change of store. A publish makes
-	 * the story depend only on files at `url()`, and copying existing files
-	 * to a new destination is the admin's job.
+	 * A publish makes the story depend only on files at `url()`, so only a
+	 * new `url()` is a change of store. The path is not stored: it is always
+	 * the uploads base plus `shorthand/{post_id}/{story_id}`. When the base
+	 * moves, or a sidecar adds a destination, under the same URL, keeping
+	 * each file at the same path inside uploads is the admin's job.
 	 *
-	 * @return array{path: string, url: string}
+	 * @return array{url: string}
 	 */
 	private function stamp(): array {
-		return array(
-			'path' => $this->path(),
-			'url'  => $this->url(),
-		);
+		return array( 'url' => $this->url() );
 	}
 
 	/**
@@ -224,12 +221,10 @@ class Bundle {
 	/**
 	 * Removes every file the manifest names, and forgets the manifest.
 	 *
-	 * The files are removed at `path()`, and at the path `story_store`
-	 * recorded when that differs and `recorded_path()` finds this site owns
-	 * it. After a move with no successful publish since, the files are all
-	 * still at the recorded path, and a failed copy may have left some at
-	 * both. A path that holds none of them only costs a delete that answers
-	 * false.
+	 * The files are removed at `path()` only. Files left under an earlier
+	 * uploads base belong to the admin who moved it. Nothing outside
+	 * `path()` is deleted, so a database clone, such as staging, never
+	 * deletes another site's files.
 	 *
 	 * A story last published by 1.0.7 or earlier has no manifest. Its files
 	 * were written to local disk, so `delete_legacy_files()` finds them
@@ -244,16 +239,10 @@ class Bundle {
 	 * orphan either way.
 	 */
 	public function delete(): void {
-		$manifest = $this->manifest();
-		$recorded = $this->recorded_path();
-		$stamp    = get_post_meta( $this->post_id, self::STORE_META, true );
-		$legacy   = $this->is_legacy() || ( is_array( $stamp ) && true === ( $stamp['legacy_cleanup'] ?? false ) );
+		$stamp  = get_post_meta( $this->post_id, self::STORE_META, true );
+		$legacy = $this->is_legacy() || ( is_array( $stamp ) && true === ( $stamp['legacy_cleanup'] ?? false ) );
 
-		$this->prune( $manifest, $this->path() );
-
-		if ( null !== $recorded && $recorded !== $this->path() ) {
-			$this->prune( $manifest, $recorded );
-		}
+		$this->prune( $this->manifest(), $this->path() );
 
 		if ( $legacy ) {
 			$this->delete_legacy_files();
@@ -389,7 +378,7 @@ class Bundle {
 
 		/*
 		 * A skip is only safe in the store the manifest was written to. After
-		 * a move, or with no stamp at all, every file is written again. The
+		 * a new URL, or with no stamp at all, every file is written again. The
 		 * prune below still uses the real manifest, since those files may
 		 * still be where `path()` points.
 		 */
@@ -415,8 +404,7 @@ class Bundle {
 				/*
 				 * The merged checksums describe files written to another
 				 * store, so the stamp must stop matching any store first.
-				 * It keeps its path for cleanup, and the next `commit()`
-				 * replaces it.
+				 * The next `commit()` replaces it.
 				 */
 				if ( ! $same && is_array( $stamp ) ) {
 					$stamp['incomplete'] = true;
@@ -430,12 +418,7 @@ class Bundle {
 			return $copied;
 		}
 
-		/*
-		 * Only at `path()`. After a move, the copy at the recorded path is
-		 * left: on a host where each release's uploads is a link to one
-		 * shared directory, both paths name the same files, and deleting the
-		 * old path would delete what the copy just wrote.
-		 */
+		/* Only at `path()`, as `delete()` does. */
 		$this->prune( Manifest::removed( $stored, $copied, $key ), $this->path() );
 
 		return array(
@@ -526,50 +509,6 @@ class Bundle {
 
 			$this->uploads->delete( $path );
 		}
-	}
-
-	/**
-	 * The bundle path `story_store` recorded, when this site owns it.
-	 *
-	 * A database clone keeps `story_store`, the post ID and the story ID, so a
-	 * recorded path can belong to another installation, such as production
-	 * seen from staging. The path is used only when it is exactly the bundle
-	 * under the former uploads base the site names through
-	 * `theshed_previous_uploads_basedir`. No base is named by default, so by
-	 * default nothing outside `path()` is deleted.
-	 *
-	 * Meta can be written by any code, so a value that is not an array with a
-	 * string `path`, an object included, is no path.
-	 *
-	 * @return string|null The recorded path, or null when there is none this site owns.
-	 */
-	private function recorded_path(): ?string {
-		$stamp = get_post_meta( $this->post_id, self::STORE_META, true );
-
-		if ( ! is_array( $stamp ) || ! isset( $stamp['path'] ) || ! is_string( $stamp['path'] ) ) {
-			return null;
-		}
-
-		/**
-		 * Filters the uploads base this site used before a move.
-		 *
-		 * A deployment that moved the uploads directory returns the old base,
-		 * so a permanent delete also removes story files still there. Leave
-		 * it empty on a copy of another site, such as staging.
-		 *
-		 * @since 1.0.12
-		 *
-		 * @param string $basedir Former uploads base of this site. Empty by default.
-		 */
-		$basedir = apply_filters( 'theshed_previous_uploads_basedir', '' );
-
-		if ( ! is_string( $basedir ) || '' === $basedir ) {
-			return null;
-		}
-
-		$expected = untrailingslashit( $basedir ) . '/shorthand/' . $this->post_id . '/' . $this->story_id;
-
-		return $expected === $stamp['path'] ? $expected : null;
 	}
 
 	/**

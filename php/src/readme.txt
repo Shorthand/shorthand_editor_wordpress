@@ -370,7 +370,8 @@ For further support and feedback, contact help@shorthand.com.
 = 1.0.12 =
 
 - The third argument of the `theshed_post_process_body` and `theshed_post_process_head` filters is the document's path at the root of the story's folder in uploads again (`article.html`, `head.html`), not under `docs/{nonce}/` as in 1.0.8 to 1.0.11.
-- After a story's files move to another path or URL, such as when a storage plugin starts serving them from a bucket, the next publish writes every file again. The first publish of each story after upgrading does the same, once.
+- After a story's files move to another URL, such as when a storage plugin starts serving them from a bucket, the next publish writes every file again. The first publish of each story after upgrading does the same, once.
+- If you move the uploads folder but keep its URL, keep each story's files at the same place inside it. The plugin does not copy or delete files at the old location.
 - To republish every file of a story, switch its post to draft, then publish it again. The story's files are not deleted while it is a draft.
 
 = 1.0.11 =
