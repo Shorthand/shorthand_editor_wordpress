@@ -414,9 +414,10 @@ WordPress drops that record with the post. A chunk event already running may
 still write one more chunk after this. Then every file the manifest
 names is deleted, then the manifest and `story_store`. The manifest is the
 record on every host. The one fallback is for a story last published by 1.0.7
-or earlier, which has `story_body` and no manifest: on local disk only, its
-bundle directory is walked and each file deleted. See the section "Decision:
-nothing enumerates or removes a directory" in `docs/services/file-system.md`. When `story_store` recorded
+or earlier, which has `story_body` and no manifest, or whose failed first
+republish marked `story_store` with `legacy_cleanup`: on local disk only, its
+bundle directory is walked and each file deleted. See § "A legacy story after a
+republish" in `docs/services/file-system.md`. When `story_store` recorded
 another path for the bundle, such as before a move with no publish since, the
 files are deleted there too, but only when the site names its former uploads
 base through `theshed_previous_uploads_basedir`. See
@@ -439,9 +440,7 @@ a `story_id`.
 Directories are left in place. They cannot be listed, so they cannot be known
 to be empty, and an object store has none to remove.
 
-A file absent from the manifest survives. The manifest is written after every
-successful copy, so the only way to reach that state is a plugin version that
-did not write one.
+A file absent from the manifest survives, unless the legacy walk finds it.
 
 ## Rejected designs
 

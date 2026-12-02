@@ -72,7 +72,9 @@ An absent `story_manifest` means copy every file. That is the state after
 upgrading from a plugin version that did not write one, and it needs no
 migration. On a permanent delete, an absent `story_manifest` with a
 `story_body` means a story from 1.0.7 or earlier: on local disk,
-`Bundle::delete()` lists its bundle directory instead.
+`Bundle::delete()` lists its bundle directory instead. A `story_manifest`
+recorded by a failed first republish of such a story does not stop the
+listing; see `legacy_cleanup` in `story_store`.
 
 The key is written only after a successful copy, and is the only record of
 what the bundle holds. It says what to skip on republish, what to delete when
@@ -122,6 +124,16 @@ deletes at `path` here too only when that is exactly the bundle under the base
 the `theshed_previous_uploads_basedir` filter names. A database clone keeps
 this key, so by default the recorded path is never deleted. Then it removes
 both keys.
+
+### story_store legacy_cleanup
+
+A `story_store` value with `legacy_cleanup` set to `true` marks a story from
+1.0.7 or earlier whose republish failed part way. A failed copy writes it, with
+`incomplete`, when there was no `story_store` and the post had `story_body` and
+no `story_manifest`. The `story_manifest` that copy recorded names only the
+files it wrote, so `Bundle::delete()` also lists the bundle directory on local
+disk for the files 1.0.7 left. The next successful publish replaces the whole
+value.
 
 ## story_pulls
 

@@ -246,8 +246,8 @@ class Bundle {
 	public function delete(): void {
 		$manifest = $this->manifest();
 		$recorded = $this->recorded_path();
-		$legacy   = ! metadata_exists( 'post', $this->post_id, self::MANIFEST_META )
-			&& metadata_exists( 'post', $this->post_id, 'story_body' );
+		$stamp    = get_post_meta( $this->post_id, self::STORE_META, true );
+		$legacy   = $this->is_legacy() || ( is_array( $stamp ) && true === ( $stamp['legacy_cleanup'] ?? false ) );
 
 		$this->prune( $manifest, $this->path() );
 
@@ -261,6 +261,16 @@ class Bundle {
 
 		delete_post_meta( $this->post_id, self::MANIFEST_META );
 		delete_post_meta( $this->post_id, self::STORE_META );
+	}
+
+	/**
+	 * Whether the story was last published by plugin 1.0.7 or earlier.
+	 *
+	 * Those releases stored `story_body` and kept no manifest.
+	 */
+	private function is_legacy(): bool {
+		return ! metadata_exists( 'post', $this->post_id, self::MANIFEST_META )
+			&& metadata_exists( 'post', $this->post_id, 'story_body' );
 	}
 
 	/**
@@ -391,6 +401,17 @@ class Bundle {
 			$written = $copied->get_error_data( 'partial_manifest' );
 
 			if ( ! empty( $written ) ) {
+				/*
+				 * A story last published by 1.0.7 has no manifest, and the
+				 * one recorded below names only what this copy wrote. The
+				 * mark keeps `delete()` walking the bundle for the rest,
+				 * through any further failed attempt, until `commit()`
+				 * replaces the stamp.
+				 */
+				if ( ! is_array( $stamp ) && $this->is_legacy() ) {
+					$stamp = $this->stamp() + array( 'legacy_cleanup' => true );
+				}
+
 				/*
 				 * The merged checksums describe files written to another
 				 * store, so the stamp must stop matching any store first.

@@ -58,6 +58,39 @@ final class LegacyBundleTest extends WordPressTestCase {
 	}
 
 	/**
+	 * A failed republish records a manifest of the files it wrote, so the post
+	 * no longer looks like a 1.0.7 one. The files 1.0.7 left that the copy
+	 * did not reach must still go when the post is deleted, after any number
+	 * of failed attempts.
+	 */
+	public function test_a_legacy_story_whose_republish_failed_twice_is_deleted_with_its_media(): void {
+		$files = $this->write_bundle( array( 'article.html', 'assets/photo.jpg' ) );
+		update_post_meta( 7, 'story_body', '<article></article>' );
+
+		$uploads = new FakeUploads();
+		$bundle  = new Bundle( $uploads, 7, 'aBc123' );
+		$archive = $this->make_archive(
+			array(
+				'article.html'     => 'article',
+				'assets/photo.jpg' => 'photo',
+			)
+		);
+
+		foreach ( array( '11111', '22222' ) as $nonce ) {
+			$uploads->fail_writes( new \WP_Error( 'file', 'Refused.' ), 1 );
+
+			$this->assertInstanceOf( \WP_Error::class, $bundle->publish_archive( $nonce, $archive ) );
+		}
+
+		$this->assertSame( array( 'article.html' ), array_keys( get_post_meta( 7, 'story_manifest', true ) ) );
+
+		$bundle->delete();
+
+		$this->assertContains( $files[0], $this->deleted() );
+		$this->assertContains( $files[1], $this->deleted(), 'The image 1.0.7 wrote was left in uploads.' );
+	}
+
+	/**
 	 * A link inside the bundle may point anywhere, so neither it nor what it
 	 * points to is deleted.
 	 */
@@ -149,6 +182,27 @@ final class LegacyBundleTest extends WordPressTestCase {
 		}
 
 		return $written;
+	}
+
+	/**
+	 * Writes a story export to a zip file outside uploads.
+	 *
+	 * @param array<string, string> $entries Contents by entry name.
+	 * @return string Path of the zip file.
+	 */
+	private function make_archive( array $entries ): string {
+		$path = $this->outside . '/story.zip';
+		$zip  = new \ZipArchive();
+
+		$zip->open( $path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE );
+
+		foreach ( $entries as $name => $contents ) {
+			$zip->addFromString( $name, $contents );
+		}
+
+		$zip->close();
+
+		return $path;
 	}
 
 	/**

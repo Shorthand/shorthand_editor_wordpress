@@ -205,9 +205,19 @@ disk, never to a sidecar's store. Empty directories stay.
 `FilesTest::test_only_the_legacy_delete_lists_a_directory` asserts that
 `Bundle.php` is the only file that lists one.
 
-A legacy story republished before it is deleted gets a manifest, so the walk
-no longer runs for it. Legacy files the new export dropped then stay as
-orphans; no migration lists them first.
+## A legacy story after a republish
+
+A story last published by plugin 1.0.7 or earlier that republishes
+successfully before it is deleted gets a manifest, so
+`Bundle::delete_legacy_files()` no longer runs for it. Files from 1.0.7 that
+the new export dropped then stay as orphans; no migration lists them first.
+
+A failed republish also records a manifest, naming only the files it wrote.
+Before it does, `Bundle::unpack()` writes `story_store` with
+`'legacy_cleanup' => true`, so `Bundle::delete()` still walks the bundle for
+the files the failed copy did not reach. Each further failed attempt keeps the
+mark, and `Bundle::commit()` replaces the stamp after the first successful
+publish.
 
 ## The manifest is the only record
 
