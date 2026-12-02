@@ -122,6 +122,25 @@ class Bundle {
 	}
 
 	/**
+	 * Makes the next publish write every file, as a change of store does.
+	 *
+	 * Marks `story_store` stale and keeps its path, which `delete()` still
+	 * reads. A stale stamp matches no store, so `unpack()` skips nothing,
+	 * and the next `commit()` replaces it. With no stamp every file is
+	 * written anyway, so none is made.
+	 */
+	public function invalidate(): void {
+		$stamp = get_post_meta( $this->post_id, self::STORE_META, true );
+
+		if ( ! is_array( $stamp ) ) {
+			return;
+		}
+
+		$stamp['stale'] = true;
+		update_post_meta( $this->post_id, self::STORE_META, $stamp );
+	}
+
+	/**
 	 * Writes the manifest alone, leaving `story_store` as it is.
 	 *
 	 * @param array $manifest Bundle path to size and CRC32.

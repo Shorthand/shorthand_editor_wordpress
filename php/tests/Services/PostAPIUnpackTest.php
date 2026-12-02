@@ -12,6 +12,7 @@ use Shorthand\Services\PostAPI;
 use Shorthand\Services\Shorthand;
 use Shorthand\Services\StoryContentTransformer;
 use Shorthand\Services\StoryCover;
+use Shorthand\Services\StorySyncProgress;
 use Shorthand\Services\StoryTextExtractor;
 use Shorthand\Services\StoryUpdateTask;
 use Shorthand\Tests\Support\FakeUploads;
@@ -285,6 +286,116 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 
 		$this->assertSame( 2, $this->uploads->writes() );
 		$this->assertNotSame( '', get_post_meta( 7, 'story_store', true ) );
+	}
+
+	/**
+	 * Returning a post to draft and publishing it again is how an editor
+	 * forces every file to be written, without deleting any.
+	 */
+	public function test_a_republish_after_the_post_left_publishing_writes_every_file(): void {
+		$entries = array(
+			'head.html'              => 'head',
+			'article.html'           => 'article',
+			'assets/media/photo.jpg' => 'binary',
+		);
+
+		$this->publish( 'pull1', $entries );
+		$this->make_post_api()->unpublish_story( 7, 'aBc123' );
+		$this->uploads->reset_counts();
+
+		$this->publish( 'pull2', $entries );
+
+		$this->assertSame( 3, $this->uploads->writes() );
+		$this->assertSame( 0, $this->uploads->deletes() );
+		$this->assertArrayNotHasKey( 'stale', get_post_meta( 7, 'story_store', true ) );
+	}
+
+	/**
+	 * Only the first publish after leaving publishing writes everything.
+	 */
+	public function test_the_publish_after_a_full_republish_skips_again(): void {
+		$entries = array(
+			'head.html'    => 'head',
+			'article.html' => 'article',
+		);
+
+		$this->publish( 'pull1', $entries );
+		$this->make_post_api()->unpublish_story( 7, 'aBc123' );
+		$this->publish( 'pull2', $entries );
+		$this->uploads->reset_counts();
+
+		$this->publish( 'pull3', $entries );
+
+		$this->assertSame( 0, $this->uploads->writes() );
+	}
+
+	public function test_a_file_that_left_the_story_is_deleted_after_the_post_left_publishing(): void {
+		$this->publish(
+			'pull1',
+			array(
+				'article.html'           => 'article',
+				'assets/media/photo.jpg' => 'binary',
+			)
+		);
+		$this->make_post_api()->unpublish_story( 7, 'aBc123' );
+
+		$this->publish( 'pull2', array( 'article.html' => 'article' ) );
+
+		$this->assertSame( array( self::BUNDLE . '/article.html' ), array_keys( $this->bundle_objects() ) );
+	}
+
+	/**
+	 * The files stay, so the stamp keeps the path `delete()` reads.
+	 */
+	public function test_leaving_publishing_keeps_the_files_and_the_recorded_store(): void {
+		$this->publish( 'pull1', array( 'article.html' => 'article' ) );
+		$this->uploads->reset_counts();
+
+		$this->make_post_api()->unpublish_story( 7, 'aBc123' );
+
+		$this->assertSame( 0, $this->uploads->deletes() );
+		$this->assertSame( array( self::BUNDLE . '/article.html' ), array_keys( $this->bundle_objects() ) );
+		$this->assertSame(
+			array(
+				'path'  => self::BUNDLE,
+				'url'   => 'https://example.test/wp-content/uploads/shorthand/7/aBc123',
+				'stale' => true,
+			),
+			get_post_meta( 7, 'story_store', true )
+		);
+	}
+
+	public function test_leaving_publishing_without_a_stamp_makes_none(): void {
+		$this->make_post_api()->unpublish_story( 7, 'aBc123' );
+
+		$this->assertFalse( metadata_exists( 'post', 7, 'story_store' ) );
+	}
+
+	/**
+	 * A pull in flight stops at its next step. A failed first publish sets its
+	 * error before it returns the post to draft, so the error stays.
+	 */
+	public function test_leaving_publishing_stops_a_pull_and_keeps_its_error(): void {
+		$post_api = $this->make_post_api();
+
+		update_post_meta( 7, 'story_update_nonce', '11111' );
+		update_post_meta( 7, 'story_version', 12 );
+		$post_api->set_story_update_progress( 7, new StorySyncProgress( 50, 'Downloading story' ) );
+		$post_api->set_story_update_error( 7, new \WP_Error( 'pretty', 'The download failed.' ) );
+
+		$post_api->unpublish_story( 7, 'aBc123' );
+
+		$this->assertNotSame( '11111', get_post_meta( 7, 'story_update_nonce', true ) );
+		$this->assertNull( $post_api->get_post_story_version( 7 ) );
+		$this->assertNull( $post_api->get_story_update_progress( 7 ) );
+		$this->assertNotNull( $post_api->get_story_update_error( 7 ) );
+	}
+
+	public function test_leaving_publishing_with_an_unusable_story_id_reaches_no_uploads_call(): void {
+		$this->make_post_api()->unpublish_story( 7, '../escape' );
+
+		$this->assertSame( 0, $this->uploads->writes() );
+		$this->assertSame( 0, $this->uploads->deletes() );
 	}
 
 	/**

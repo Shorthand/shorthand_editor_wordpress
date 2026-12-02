@@ -109,8 +109,6 @@ class Editor {
 	public function init( Loader $loader ) {
 		$loader->add_filter( 'wp_insert_post_data', $this, 'wp_insert_post_data', 10, 4 );
 
-		$loader->add_action( "save_post_{$this->post_type}", $this, 'save_shorthand_story', 10, 2 );
-
 		$loader->add_action( 'edit_form_after_title', $this, 'edit_form_after_title', 10, 1 );
 
 		$loader->add_filter( 'post_row_actions', $this, 'row_action_edit_with_shorthand', 10, 2 );
@@ -247,25 +245,6 @@ class Editor {
 		}
 
 		return $remote_version !== $live_version;
-	}
-
-	/**
-	 * Clears the recorded story version when a post leaves a publishing status.
-	 *
-	 * Publishing itself is scheduled in `wp_insert_post_data()`, which runs
-	 * before the post is saved.
-	 *
-	 * @param int      $post_id Post being saved.
-	 * @param \WP_Post $post    Post being saved.
-	 */
-	public function save_shorthand_story( $post_id, $post ) {
-		if ( $this->post_api->is_storing_text() ) {
-			return;
-		}
-
-		if ( 'publish' !== $post->post_status && 'future' !== $post->post_status ) {
-			$this->post_api->set_post_story_version( $post_id, null );
-		}
 	}
 
 	/**

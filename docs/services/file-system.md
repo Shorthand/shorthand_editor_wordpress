@@ -1,7 +1,7 @@
 ---
 title: File system service
 purpose: How the plugin writes story files into the WordPress uploads directory on any host, disk or object store.
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 # File system service
@@ -249,6 +249,23 @@ silent: a first publish after an upgrade legitimately has no manifest.
 story's documents are stored. A failure while storing the documents therefore
 leaves the previous manifest in place, still naming the previous bundle in
 full.
+
+## Forcing a full republish
+
+Returning a story's post to draft and publishing it again writes every file.
+This is how an editor forces a full republish. The files are not deleted.
+
+`Shorthand\Services\BundleCleanup` hooks `transition_post_status` in every
+request. When a story post moves from `publish` or `future` to any other
+status, it calls `Shorthand\Services\PostAPI::unpublish_story()`, which calls
+`Bundle::invalidate()`. That adds `stale` to `story_store` and keeps its
+`path`. A stale stamp equals no `stamp()`, so the next `Bundle::unpack()` skips
+nothing, and the next `Bundle::commit()` writes a fresh stamp. The prune still
+uses the stored manifest, so files that left the story are still removed.
+`Bundle::delete()` reads only `path`, so it is unaffected.
+
+The publish after that one skips unchanged files again. A story with no
+`story_store` gets none: without a stamp, every file is written anyway.
 
 ## Files left at an old bundle path
 

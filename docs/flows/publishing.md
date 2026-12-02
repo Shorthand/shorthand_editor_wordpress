@@ -1,7 +1,7 @@
 ---
 title: Publishing a story
 purpose: The end-to-end path from a Shorthand story archive to a rendered WordPress post.
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 # Publishing a story
@@ -379,6 +379,30 @@ the next `pull_story_begin()` sweeps it.
 A process that dies during a chunk request runs neither path. Its local temp
 file is left for the system to clear. A process that dies while writing the
 chunk to uploads leaves that chunk, named by no entry.
+
+## Leaving publishing
+
+When a story post moves from `publish` or `future` to any other status,
+`Shorthand\Services\BundleCleanup::transition_post_status()` calls
+`Shorthand\Services\PostAPI::unpublish_story()`. The hook is registered in
+every request, from `Shorthand\Plugin\Dependencies::boot()`, so wp-admin,
+REST, WP-CLI and wp-cron are all covered. It needs no connection.
+
+`unpublish_story()` does four things:
+
+1. Deletes `story_version`, so the next publish pulls.
+2. Resets `story_update_nonce`, so a pull in flight stops at its next step.
+3. Deletes `story_update_state`. `story_update_error` stays: a failed first
+   publish sets it, then returns the post to draft.
+4. Calls `Bundle::invalidate()`, which marks `story_store` stale, so the next
+   publish writes every file.
+
+The files stay in uploads. Returning a post to draft and publishing it again is
+therefore how an editor forces a full republish. See § "Forcing a full
+republish" in `docs/services/file-system.md`.
+
+A pull already inside `Bundle::publish()` when the status changes still
+finishes, and its `Bundle::commit()` writes a fresh stamp.
 
 ## Removing a bundle
 

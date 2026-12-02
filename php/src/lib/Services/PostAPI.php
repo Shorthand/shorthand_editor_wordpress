@@ -1196,6 +1196,30 @@ class PostAPI {
 		}
 	}
 
+	/**
+	 * Readies a story whose post left publishing to be republished in full.
+	 *
+	 * The next publish downloads the story again, since its version is
+	 * forgotten, and writes every file, since its store is marked stale. The
+	 * files stay where they are. A pull in flight stops at its next step, and
+	 * its progress is cleared. An error is kept: a failed first publish sets
+	 * one, then returns the post to draft.
+	 *
+	 * @param int    $post_id  Post that left publishing.
+	 * @param string $story_id Shorthand story ID.
+	 */
+	public function unpublish_story( int $post_id, string $story_id ): void {
+		$this->set_post_story_version( $post_id, null );
+		$this->reset_story_pull_request_nonce( $post_id );
+		$this->set_story_update_progress( $post_id );
+
+		$bundle = $this->bundles->open( $post_id, $story_id );
+
+		if ( null !== $bundle ) {
+			$bundle->invalidate();
+		}
+	}
+
 	public function get_preview_content( $post_id ): ?StoryPreview {
 		$story_id = get_post_meta( $post_id, 'story_id', true );
 		if ( ! $story_id ) {

@@ -26,39 +26,6 @@ use WP_Post;
 final class EditorTest extends WordPressTestCase {
 
 	/**
-	 * Publishing is scheduled in `wp_insert_post_data()`. Saving a published
-	 * post must not pull the story a second time.
-	 *
-	 * @dataProvider publishing_statuses
-	 */
-	public function test_saving_a_published_post_does_not_publish_the_story( string $post_status ): void {
-		$post_api = $this->createMock( PostAPI::class );
-		$post_api->expects( $this->never() )->method( 'publish_story_bundle' );
-		$post_api->expects( $this->never() )->method( 'set_post_story_version' );
-
-		$editor = $this->make_editor( $post_api );
-		$editor->save_shorthand_story( 7, (object) array( 'post_status' => $post_status ) );
-	}
-
-	/**
-	 * @return array<string, array{0: string}>
-	 */
-	public static function publishing_statuses(): array {
-		return array(
-			'published'  => array( 'publish' ),
-			'scheduled'  => array( 'future' ),
-		);
-	}
-
-	public function test_saving_an_unpublished_post_clears_the_recorded_story_version(): void {
-		$post_api = $this->createMock( PostAPI::class );
-		$post_api->expects( $this->once() )->method( 'set_post_story_version' )->with( 7, null );
-
-		$editor = $this->make_editor( $post_api );
-		$editor->save_shorthand_story( 7, (object) array( 'post_status' => 'draft' ) );
-	}
-
-	/**
 	 * Overriding `preview_post_link` sent the Preview button at
 	 * admin-post.php, which serves the story without the theme. Core's own URL
 	 * is a story permalink, which the theme templates can dress.

@@ -1,7 +1,7 @@
 ---
 title: Story post meta
 purpose: The post meta keys a Shorthand story post carries, and the shape of the structured ones.
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 # Story post meta
@@ -102,6 +102,11 @@ an empty string.
 
 `url` is also the base written into `story_head` and `story_body` at that
 publish.
+
+A value with `stale` set to `true` also means copy every file.
+`Bundle::invalidate()` sets it when the post leaves `publish` or `future`, so
+that publishing again writes every file. `path` stays, because `Bundle::delete()`
+reads it. The next publish replaces the whole value.
 
 An absent `story_store` means copy every file. That is the state after
 upgrading from a plugin version that did not write one, and it needs no
