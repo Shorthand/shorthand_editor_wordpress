@@ -185,7 +185,7 @@ class PostType {
 			array(
 				'single'       => true,
 				'type'         => 'object',
-				'description'  => __( 'Path and URL of the story bundle when its manifest was last written', 'the-shorthand-editor' ),
+				'description'  => __( 'URL of the story bundle when its manifest was last written, and flags for republishing and deleting it', 'the-shorthand-editor' ),
 				'show_in_rest' => false,
 			)
 		);
