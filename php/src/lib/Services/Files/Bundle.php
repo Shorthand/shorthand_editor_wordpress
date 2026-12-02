@@ -153,36 +153,18 @@ class Bundle {
 	 * Where the bundle is now: the store its files go to, and the base URL
 	 * written into `story_head` and `story_body`.
 	 *
-	 * A sidecar can add a destination and keep the path and URL, as WP
-	 * Stateless backup mode does when it starts copying to a bucket. It names
-	 * its destinations through `theshed_uploads_destination_id`, so a change
-	 * of destinations is a change of store.
+	 * A destination a sidecar adds while keeping the path and URL, as WP
+	 * Stateless backup mode does, is not a change of store. A publish makes
+	 * the story depend only on files at `url()`, and copying existing files
+	 * to a new destination is the admin's job.
 	 *
-	 * @return array{path: string, url: string, destination_id?: string}
+	 * @return array{path: string, url: string}
 	 */
 	private function stamp(): array {
-		$stamp = array(
+		return array(
 			'path' => $this->path(),
 			'url'  => $this->url(),
 		);
-
-		/**
-		 * Filters the identity of the destinations that receive bundle writes.
-		 *
-		 * A sidecar returns a value that changes whenever the set of places it
-		 * writes to changes, so the next publish writes every file again.
-		 *
-		 * @since 1.0.12
-		 *
-		 * @param string $id Stable identifier for the configured destinations. Empty by default.
-		 */
-		$id = apply_filters( 'theshed_uploads_destination_id', '' );
-
-		if ( is_string( $id ) && '' !== $id ) {
-			$stamp['destination_id'] = $id;
-		}
-
-		return $stamp;
 	}
 
 	/**

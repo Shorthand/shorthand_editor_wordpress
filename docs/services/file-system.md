@@ -227,11 +227,12 @@ still be at `path()`. A failed copy to another store marks the old
 `story_store` with `incomplete` before it merges the files it wrote into the
 manifest. Those checksums describe files in the new store, so the mark stops
 any later publish, at either path, from trusting them; the next
-`Bundle::commit()` replaces the stamp. A sidecar that adds a destination and
-keeps `path()` and `url()`, as WP Stateless backup mode does, names its
-destinations through the `theshed_uploads_destination_id` filter, and the stamp
-holds that value as `destination_id`. A store change that keeps `path()`,
-`url()` and that value the same is not seen.
+`Bundle::commit()` replaces the stamp. A store change that keeps `path()` and
+`url()`, such as WP Stateless backup mode adding a bucket, is not seen on
+purpose. A publish writes `url()` into the story's HTML, so the plugin owns
+the files at `url()`. Copying existing story files to a new destination is the
+admin's job, as for any other upload. Returning a post to draft and publishing
+it again writes every file of one story.
 
 A failed copy records what it already wrote. `Bundle::copy()` attaches the
 entries written before the failure to its `WP_Error` as `partial_manifest`, and
@@ -366,10 +367,10 @@ case, they fire only for names that differ by `.` or empty segments.
 
 WP Stateless support is not in this plugin and will not be. A sidecar plugin
 redirects, mirrors, or annotates uploads by decorating the `Uploads`
-interface, not by hooking individual operations. The coupling is the five
+interface, not by hooking individual operations. The coupling is the four
 named things in the table; nothing else crosses the boundary. A sidecar uses
-`Uploads`, `theshed_uploads`, `theshed_get_story_url` and
-`theshed_uploads_destination_id`. `theshed_previous_uploads_basedir` is for the
+`Uploads`, `theshed_uploads` and `theshed_get_story_url`.
+`theshed_previous_uploads_basedir` is for the
 deployment that moved a site's uploads, not for a sidecar.
 
 | Item | Owner | Shape |
@@ -377,7 +378,6 @@ deployment that moved a site's uploads, not for a sidecar.
 | `Shorthand\Services\Files\Uploads` | This plugin | Interface, five methods. Public from 1.0.12: a change to a signature, or a new method, is a breaking change to the sidecar and needs a major version note here |
 | `theshed_uploads` | This plugin | Filter, applied once per request on the first file operation, through `LazyUploads`. Add it before `init`. Receives the default `WpUploads`; must return an `Uploads` |
 | `theshed_get_story_url` | This plugin | Filter, already applied in `Bundle::url()`. Receives the local bundle URL; returns the URL a browser should use |
-| `theshed_uploads_destination_id` | Sidecar | Filter, applied in `Bundle::commit()` and `Bundle::unpack()` through the `story_store` stamp. Receives `''`; returns a value that changes whenever the sidecar's write destinations change, so the next publish writes every file |
 | `theshed_previous_uploads_basedir` | The deployment, not a sidecar | Filter, applied in `Bundle::delete()`. Receives `''`; returns the uploads base this site used before a move. See the section "Files left at an old bundle path" |
 
 `theshed_uploads` covers every operation `Uploads` exposes, download chunks

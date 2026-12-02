@@ -239,36 +239,6 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 	}
 
 	/**
-	 * WP Stateless backup mode adds a bucket and keeps the local path and the
-	 * public URL. The sidecar names its destinations, so the first republish
-	 * fills the bucket and the next one writes nothing.
-	 */
-	public function test_a_republish_to_new_destinations_writes_every_file(): void {
-		$entries = array(
-			'article.html'           => 'article',
-			'assets/media/photo.jpg' => 'binary',
-		);
-
-		$this->publish( 'pull1', $entries );
-		$this->uploads->reset_counts();
-
-		add_filter(
-			'theshed_uploads_destination_id',
-			static function (): string {
-				return 'local+gs://bucket';
-			}
-		);
-
-		$this->publish( 'pull2', $entries );
-		$this->assertSame( 2, $this->uploads->writes() );
-		$this->assertSame( 'local+gs://bucket', get_post_meta( 7, 'story_store', true )['destination_id'] );
-
-		$this->uploads->reset_counts();
-		$this->publish( 'pull3', $entries );
-		$this->assertSame( 0, $this->uploads->writes() );
-	}
-
-	/**
 	 * A manifest from before the stamp existed may have been written to any
 	 * store, so it is trusted for nothing but the prune.
 	 */
