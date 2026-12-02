@@ -16,7 +16,9 @@ use WP_Error;
  * once per publish and never read back, so the manifest in post meta is the
  * only record of what it holds: it says what to delete, and what a sidecar
  * plugin has to mirror. It says what to skip copying only for the store it was
- * written to, which `story_store` records.
+ * written to, which `story_store` records. The one exception is a bundle
+ * that 1.0.7 or earlier published with no manifest: it is listed on local
+ * disk, on its first republish or its delete, to find its files.
  *
  * Callers ask for a publish, not for file operations. Where a file lands, what
  * is worth copying again, and how a bundle is emptied on a host that cannot
@@ -227,8 +229,9 @@ class Bundle {
 	 * deletes another site's files.
 	 *
 	 * A story last published by 1.0.7 or earlier has no manifest. Its files
-	 * were written to local disk, so `delete_legacy_files()` finds them
-	 * there.
+	 * were written to local disk, so `delete_legacy_files()` lists them
+	 * there. Its first republish records that listing as its manifest, so
+	 * from then on the manifest names them.
 	 *
 	 * The `{post_id}` parent is left alone: it cannot be listed, so it cannot
 	 * be known to be empty.
@@ -239,8 +242,7 @@ class Bundle {
 	 * orphan either way.
 	 */
 	public function delete(): void {
-		$stamp  = get_post_meta( $this->post_id, self::STORE_META, true );
-		$legacy = $this->is_legacy() || ( is_array( $stamp ) && true === ( $stamp['legacy_cleanup'] ?? false ) );
+		$legacy = $this->is_legacy();
 
 		$this->prune( $this->manifest(), $this->path() );
 
@@ -267,47 +269,98 @@ class Bundle {
 	 *
 	 * Plugin 1.0.7 and earlier wrote the bundle to local disk and kept no
 	 * manifest, and `master` removed it by deleting the tree. With no record,
-	 * the bundle directory is listed: the one place this plugin lists one.
+	 * `listed()` finds the files. They are deleted directly, not through
+	 * `Uploads`: 1.0.7 wrote them to local disk, never to a sidecar's store.
+	 * Only names are needed here, so nothing is read.
+	 */
+	private function delete_legacy_files(): void {
+		$dir = (string) realpath( $this->path() );
+
+		foreach ( $this->listed() as $file ) {
+			wp_delete_file_from_directory( $file, $dir );
+		}
+	}
+
+	/**
+	 * The manifest of a story published before manifests existed, rebuilt
+	 * from the files on disk.
+	 *
+	 * Recorded before the first republish copies anything, so that every
+	 * later step works from a manifest that names the files 1.0.7 left: a
+	 * failed copy adds what it wrote, a successful one prunes what the new
+	 * export dropped, and `delete()` removes the rest.
+	 *
+	 * A size or CRC32 that cannot be read is 0. Neither is used to skip a
+	 * file: a 1.0.7 post has no `story_store`, so its republish writes every
+	 * file, and the next `commit()` replaces the manifest.
+	 *
+	 * @return array<string, array{size: int, crc: int}>
+	 */
+	private function listed_manifest(): array {
+		$manifest = array();
+
+		foreach ( $this->listed() as $name => $file ) {
+			$manifest[ $name ] = array(
+				'size' => (int) filesize( $file ),
+				'crc'  => (int) hexdec( (string) hash_file( 'crc32b', $file ) ),
+			);
+		}
+
+		return $manifest;
+	}
+
+	/**
+	 * The files in the bundle on local disk, found by listing it.
+	 *
+	 * The one place this plugin lists a directory, for stories that 1.0.7 or
+	 * earlier published with no record of their files.
 	 *
 	 * Only on a local uploads base, and only when the bundle's real path is
 	 * exactly the real base plus `/shorthand/{post_id}/{story_id}`, so a link
 	 * cannot lead the walk into another site's folder. Links inside the bundle
-	 * are skipped, and never followed. Files are deleted directly, not through
-	 * `Uploads`: 1.0.7 wrote them to local disk, never to a sidecar's store.
+	 * are skipped, and never followed.
+	 *
+	 * @return array<string, string> Real path of each file, keyed by its path within the bundle.
 	 */
-	private function delete_legacy_files(): void {
+	private function listed(): array {
 		$base = wp_upload_dir()['basedir'];
 
 		if ( wp_is_stream( $base ) ) {
-			return;
+			return array();
 		}
 
 		$root = realpath( $base );
 		$dir  = realpath( $this->path() );
 
 		if ( false === $root || false === $dir ) {
-			return;
+			return array();
 		}
 
+		$dir      = wp_normalize_path( $dir );
 		$expected = untrailingslashit( wp_normalize_path( $root ) ) . '/shorthand/' . $this->post_id . '/' . $this->story_id;
 
-		if ( wp_normalize_path( $dir ) !== $expected ) {
-			return;
+		if ( $dir !== $expected ) {
+			return array();
 		}
 
 		try {
 			$directory = new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS );
 		} catch ( \UnexpectedValueException $error ) {
-			return;
+			return array();
 		}
 
-		$files = new \RecursiveIteratorIterator( $directory, \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD );
+		$files  = new \RecursiveIteratorIterator( $directory, \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD );
+		$listed = array();
 
 		foreach ( $files as $file ) {
 			if ( ! $file->isLink() && $file->isFile() ) {
-				wp_delete_file_from_directory( $file->getPathname(), $dir );
+				$path = wp_normalize_path( $file->getPathname() );
+
+				$listed[ substr( $path, strlen( $dir ) + 1 ) ] = $path;
 			}
 		}
+
+		return $listed;
 	}
 
 	/**
@@ -373,8 +426,21 @@ class Bundle {
 		}
 
 		$manifest = $archive->manifest();
-		$stored   = $this->manifest();
-		$key      = Closure::fromCallable( array( $this, 'key' ) );
+
+		/*
+		 * A story last published by 1.0.7 has no manifest. Record what it
+		 * left first, so that the merge and the prune below see those files.
+		 */
+		if ( $this->is_legacy() ) {
+			$listed = $this->listed_manifest();
+
+			if ( ! empty( $listed ) ) {
+				$this->record( $listed );
+			}
+		}
+
+		$stored = $this->manifest();
+		$key    = Closure::fromCallable( array( $this, 'key' ) );
 
 		/*
 		 * A skip is only safe in the store the manifest was written to. After
@@ -390,17 +456,6 @@ class Bundle {
 			$written = $copied->get_error_data( 'partial_manifest' );
 
 			if ( ! empty( $written ) ) {
-				/*
-				 * A story last published by 1.0.7 has no manifest, and the
-				 * one recorded below names only what this copy wrote. The
-				 * mark keeps `delete()` walking the bundle for the rest,
-				 * through any further failed attempt, until `commit()`
-				 * replaces the stamp.
-				 */
-				if ( ! is_array( $stamp ) && $this->is_legacy() ) {
-					$stamp = $this->stamp() + array( 'legacy_cleanup' => true );
-				}
-
 				/*
 				 * The merged checksums describe files written to another
 				 * store, so the stamp must stop matching any store first.

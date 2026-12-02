@@ -193,31 +193,43 @@ download leaves nothing behind that would have to be removed.
 
 One exception lists a directory. A story last published by plugin 1.0.7 or
 earlier has no `story_manifest`, and its files are on local disk, where
-`master` removed them by deleting the tree. On a permanent delete of a post
-with `story_body` and no `story_manifest`, `Bundle::delete_legacy_files()`
-walks the bundle with `RecursiveDirectoryIterator` and deletes each file with
-`wp_delete_file_from_directory()`. It runs only when the uploads base is not a
-stream, and only when the bundle's real path is exactly the real base plus
+`master` removed them by deleting the tree. For a post with `story_body` and
+no `story_manifest`, `Bundle::listed()` walks the bundle with
+`RecursiveDirectoryIterator`, on a permanent delete and on the first
+republish. It runs only when the uploads base is not a stream, and only when
+the bundle's real path is exactly the real base plus
 `/shorthand/{post_id}/{story_id}`, so a link cannot lead it into another
-folder. Links inside the bundle are skipped and not followed. The files are
-deleted directly, not through `Uploads`, because 1.0.7 wrote them to local
-disk, never to a sidecar's store. Empty directories stay.
+folder. Links inside the bundle are skipped and not followed.
+
+On a permanent delete, `Bundle::delete_legacy_files()` deletes each listed
+file directly with `wp_delete_file_from_directory()`, not through `Uploads`,
+because 1.0.7 wrote them to local disk, never to a sidecar's store. Empty
+directories stay. After the first republish, the files are in the manifest
+and go through `Uploads` like any other.
 `FilesTest::test_only_the_legacy_delete_lists_a_directory` asserts that
 `Bundle.php` is the only file that lists one.
 
 ## A legacy story after a republish
 
-A story last published by plugin 1.0.7 or earlier that republishes
-successfully before it is deleted gets a manifest, so
-`Bundle::delete_legacy_files()` no longer runs for it. Files from 1.0.7 that
-the new export dropped then stay as orphans; no migration lists them first.
+The first republish of a story last published by plugin 1.0.7 or earlier
+records the files 1.0.7 left as its `story_manifest`, before it copies
+anything. `Bundle::unpack()` lists the bundle with `Bundle::listed()`, under
+the same guards as the delete, and `Bundle::listed_manifest()` reads each
+file's size and CRC32. From then on the story has an ordinary manifest:
 
-A failed republish also records a manifest, naming only the files it wrote.
-Before it does, `Bundle::unpack()` writes `story_store` with
-`'legacy_cleanup' => true`, so `Bundle::delete()` still walks the bundle for
-the files the failed copy did not reach. Each further failed attempt keeps the
-mark, and `Bundle::commit()` replaces the stamp after the first successful
-publish.
+- A failed copy adds the files it wrote, so the manifest still names every
+  file, through any number of failed attempts.
+- A successful copy prunes the 1.0.7 files the new export dropped, as
+  `Manifest::removed()` does for any republish.
+- `Bundle::delete()` removes every file the manifest names.
+
+The listed sizes and CRC32s never let a file be skipped. A 1.0.7 post has no
+`story_store`, so its republish writes every file, and the next `commit()`
+replaces the manifest. A size or CRC32 that cannot be read is stored as 0.
+
+Reading every file costs about 3 ms per MB on a fast host with the files in
+memory, once per 1.0.7 story. The delete needs only names, so it reads no
+file. On a stream uploads base nothing is listed, so neither step applies.
 
 ## The manifest is the only record
 

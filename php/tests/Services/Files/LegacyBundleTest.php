@@ -58,16 +58,15 @@ final class LegacyBundleTest extends WordPressTestCase {
 	}
 
 	/**
-	 * A failed republish records a manifest of the files it wrote, so the post
-	 * no longer looks like a 1.0.7 one. The files 1.0.7 left that the copy
-	 * did not reach must still go when the post is deleted, after any number
-	 * of failed attempts.
+	 * The first republish records the files 1.0.7 left as the manifest, and a
+	 * failed copy adds to it. The files the copy did not reach must still go
+	 * when the post is deleted, after any number of failed attempts.
 	 */
 	public function test_a_legacy_story_whose_republish_failed_twice_is_deleted_with_its_media(): void {
-		$files = $this->write_bundle( array( 'article.html', 'assets/photo.jpg' ) );
+		$this->write_bundle( array( 'article.html', 'assets/photo.jpg' ) );
 		update_post_meta( 7, 'story_body', '<article></article>' );
 
-		$uploads = new FakeUploads();
+		$uploads = $this->stored( array( 'article.html', 'assets/photo.jpg' ) );
 		$bundle  = new Bundle( $uploads, 7, 'aBc123' );
 		$archive = $this->make_archive(
 			array(
@@ -82,12 +81,70 @@ final class LegacyBundleTest extends WordPressTestCase {
 			$this->assertInstanceOf( \WP_Error::class, $bundle->publish_archive( $nonce, $archive ) );
 		}
 
-		$this->assertSame( array( 'article.html' ), array_keys( get_post_meta( 7, 'story_manifest', true ) ) );
+		$this->assertEqualsCanonicalizing( array( 'article.html', 'assets/photo.jpg' ), array_keys( get_post_meta( 7, 'story_manifest', true ) ) );
 
 		$bundle->delete();
 
-		$this->assertContains( $files[0], $this->deleted() );
-		$this->assertContains( $files[1], $this->deleted(), 'The image 1.0.7 wrote was left in uploads.' );
+		$this->assertSame( array(), $uploads->objects(), 'The image 1.0.7 wrote was left in uploads.' );
+	}
+
+	/**
+	 * A file 1.0.7 wrote that the new export no longer has is pruned by the
+	 * first successful republish.
+	 */
+	public function test_a_legacy_republish_removes_what_the_new_export_dropped(): void {
+		$this->write_bundle( array( 'article.html', 'assets/old.jpg' ) );
+		update_post_meta( 7, 'story_body', '<article></article>' );
+
+		$uploads = $this->stored( array( 'article.html', 'assets/old.jpg' ) );
+		$bundle  = new Bundle( $uploads, 7, 'aBc123' );
+
+		$this->assertIsArray( $bundle->publish_archive( '11111', $this->make_archive( array( 'article.html' => 'new' ) ) ) );
+
+		$this->assertSame( array( $bundle->path() . '/article.html' ), array_keys( $uploads->objects() ) );
+	}
+
+	/**
+	 * The rebuilt manifest names what 1.0.7 left, but never lets a file be
+	 * skipped: a 1.0.7 post has no `story_store`, so every file is written.
+	 */
+	public function test_a_legacy_republish_writes_every_file(): void {
+		$this->write_bundle( array( 'article.html' ) );
+		update_post_meta( 7, 'story_body', '<article></article>' );
+
+		$uploads = new FakeUploads();
+		$bundle  = new Bundle( $uploads, 7, 'aBc123' );
+
+		$this->assertIsArray( $bundle->publish_archive( '11111', $this->make_archive( array( 'article.html' => 'article' ) ) ) );
+
+		$this->assertSame( 1, $uploads->writes() );
+	}
+
+	/**
+	 * The rebuilt manifest names no link, so nothing a link points to is
+	 * pruned or deleted through it.
+	 */
+	public function test_a_legacy_republish_does_not_list_links(): void {
+		$this->write_bundle( array( 'article.html' ) );
+		update_post_meta( 7, 'story_body', '<article></article>' );
+		file_put_contents( $this->outside . '/secret.txt', 'secret' );
+		symlink( $this->outside . '/secret.txt', $this->bundle()->path() . '/linked.txt' );
+
+		$uploads = new FakeUploads();
+		$uploads->fail_writes( new \WP_Error( 'file', 'Refused.' ), 1 );
+
+		$bundle = new Bundle( $uploads, 7, 'aBc123' );
+		$archive = $this->make_archive(
+			array(
+				'article.html' => 'article',
+				'b.css'        => 'b',
+			)
+		);
+
+		$bundle->publish_archive( '11111', $archive );
+
+		$this->assertSame( array( 'article.html' ), array_keys( get_post_meta( 7, 'story_manifest', true ) ) );
+		$this->assertFileExists( $this->outside . '/secret.txt' );
 	}
 
 	/**
@@ -155,6 +212,21 @@ final class LegacyBundleTest extends WordPressTestCase {
 		$this->bundle()->delete();
 
 		$this->assertSame( array(), $this->deleted() );
+	}
+
+	/**
+	 * A store that already holds the files 1.0.7 wrote, at their bundle paths.
+	 *
+	 * @param string[] $names Paths within the bundle.
+	 */
+	private function stored( array $names ): FakeUploads {
+		$uploads = new FakeUploads();
+
+		foreach ( $names as $name ) {
+			$uploads->put( $this->bundle()->path() . '/' . $name, 'article' );
+		}
+
+		return $uploads;
 	}
 
 	private function bundle(): Bundle {
