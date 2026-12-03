@@ -18,8 +18,7 @@ use WP_Error;
  * plugin has to mirror. It says what to skip copying only for the store it was
  * written to, which `story_store` records. The one exception is a bundle
  * that 1.0.7 or earlier published with no manifest: it is listed on local
- * disk, on its first republish or its delete, to find its files, and those
- * files are deleted there directly.
+ * disk, on its first republish or its delete, to find its files.
  *
  * Callers ask for a publish, not for file operations. Where a file lands, what
  * is worth copying again, and how a bundle is emptied on a host that cannot
@@ -39,12 +38,6 @@ class Bundle {
 	 * bundle's `url()` at that publish.
 	 */
 	const STORE_META = 'story_store';
-
-	/**
-	 * Post meta naming the files a 1.0.7 bundle held on local disk, as its
-	 * first republish listed them.
-	 */
-	const LEGACY_META = 'story_legacy_files';
 
 	/**
 	 * Uploads directory the bundle is written to.
@@ -238,8 +231,7 @@ class Bundle {
 	 * A story last published by 1.0.7 or earlier has no manifest. Its files
 	 * were written to local disk, so `delete_legacy_files()` lists them
 	 * there. Its first republish records that listing as its manifest, so
-	 * from then on the manifest names them, and in `story_legacy_files`,
-	 * because a store such as a bucket cannot delete them from local disk.
+	 * from then on the manifest names them.
 	 *
 	 * The `{post_id}` parent is left alone: it cannot be listed, so it cannot
 	 * be known to be empty.
@@ -254,11 +246,12 @@ class Bundle {
 
 		$this->prune( $this->manifest(), $this->path() );
 
-		$this->delete_legacy_files( $legacy ? null : array() );
+		if ( $legacy ) {
+			$this->delete_legacy_files();
+		}
 
 		delete_post_meta( $this->post_id, self::MANIFEST_META );
 		delete_post_meta( $this->post_id, self::STORE_META );
-		delete_post_meta( $this->post_id, self::LEGACY_META );
 	}
 
 	/**
@@ -272,46 +265,19 @@ class Bundle {
 	}
 
 	/**
-	 * Removes from local disk the files of a story published before manifests existed.
+	 * Removes the files of a story published before manifests existed.
 	 *
 	 * Plugin 1.0.7 and earlier wrote the bundle to local disk and kept no
-	 * manifest, and `master` removed it by deleting the tree. `listed()` finds
-	 * the files. They are deleted directly, not through `Uploads`: 1.0.7 wrote
-	 * them to local disk, never to a sidecar's store, and a store such as a
-	 * bucket deletes only its own copies. Only names are needed here, so
-	 * nothing is read.
-	 *
-	 * With no `$keep`, the story was never republished, so every file found is
-	 * 1.0.7's. Otherwise only the files named in `story_legacy_files` are, and
-	 * of those, the ones `$keep` does not name are deleted. A file written
-	 * there later is left alone. Case is folded, since local disk may fold it:
-	 * a name the export only re-cased can be the file the republish just wrote.
-	 *
-	 * @param array|null $keep Files to leave, keyed by path within the bundle, or null for a story never republished.
+	 * manifest, and `master` removed it by deleting the tree. With no record,
+	 * `listed()` finds the files. They are deleted directly, not through
+	 * `Uploads`: 1.0.7 wrote them to local disk, never to a sidecar's store.
+	 * Only names are needed here, so nothing is read.
 	 */
-	private function delete_legacy_files( ?array $keep = null ): void {
-		$remove = null;
-
-		if ( null !== $keep ) {
-			$names = get_post_meta( $this->post_id, self::LEGACY_META, true );
-
-			if ( ! is_array( $names ) ) {
-				return;
-			}
-
-			$remove = Manifest::removed( $names, $keep, 'strtolower' );
-
-			if ( empty( $remove ) ) {
-				return;
-			}
-		}
-
+	private function delete_legacy_files(): void {
 		$dir = (string) realpath( $this->path() );
 
-		foreach ( $this->listed() as $name => $file ) {
-			if ( null === $remove || isset( $remove[ $name ] ) ) {
-				wp_delete_file_from_directory( $file, $dir );
-			}
+		foreach ( $this->listed() as $file ) {
+			wp_delete_file_from_directory( $file, $dir );
 		}
 	}
 
@@ -464,15 +430,12 @@ class Bundle {
 		/*
 		 * A story last published by 1.0.7 has no manifest. Record what it
 		 * left first, so that the merge and the prune below see those files.
-		 * Their names are kept apart too: the prune goes through `Uploads`,
-		 * which may never reach local disk.
 		 */
 		if ( $this->is_legacy() ) {
 			$listed = $this->listed_manifest();
 
 			if ( ! empty( $listed ) ) {
 				$this->record( $listed );
-				update_post_meta( $this->post_id, self::LEGACY_META, array_fill_keys( array_keys( $listed ), true ) );
 			}
 		}
 
@@ -512,7 +475,6 @@ class Bundle {
 
 		/* Only at `path()`, as `delete()` does. */
 		$this->prune( Manifest::removed( $stored, $copied, $key ), $this->path() );
-		$this->delete_legacy_files( $copied );
 
 		return array(
 			'head'         => $archive->document( 'head.html' ),

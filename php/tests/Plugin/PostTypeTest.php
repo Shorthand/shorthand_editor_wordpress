@@ -136,14 +136,6 @@ final class PostTypeTest extends WordPressTestCase {
 	}
 
 	/**
-	 * The list of 1.0.7 files decides what is deleted from local disk, so
-	 * only a publish writes it.
-	 */
-	public function test_the_legacy_file_list_is_protected(): void {
-		$this->assertTrue( $this->make_post_type()->is_protected_meta( false, 'story_legacy_files', 'post' ) );
-	}
-
-	/**
 	 * Each pull's progress decides whether a save schedules another pull, so
 	 * only a pull writes it.
 	 */

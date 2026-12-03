@@ -205,8 +205,7 @@ On a permanent delete, `Bundle::delete_legacy_files()` deletes each listed
 file directly with `wp_delete_file_from_directory()`, not through `Uploads`,
 because 1.0.7 wrote them to local disk, never to a sidecar's store. Empty
 directories stay. After the first republish, the files are in the manifest
-and go through `Uploads` like any other, and their names are also kept for
-deleting from local disk. See § "A legacy story after a republish".
+and go through `Uploads` like any other.
 `FilesTest::test_only_the_legacy_delete_lists_a_directory` asserts that
 `Bundle.php` is the only file that lists one.
 
@@ -223,18 +222,6 @@ file's size and CRC32. From then on the story has an ordinary manifest:
 - A successful copy prunes the 1.0.7 files the new export dropped, as
   `Manifest::removed()` does for any republish.
 - `Bundle::delete()` removes every file the manifest names.
-
-`Uploads` may never reach local disk: WP Stateless in `ephemeral` mode
-deletes from its bucket only. So the republish also records the listed names
-as `story_legacy_files`, and `Bundle::delete_legacy_files()` deletes those
-files from local disk directly:
-
-- A successful copy deletes the listed files the new export dropped.
-- `Bundle::delete()` deletes the rest, then `story_legacy_files`.
-
-A file written to the bundle directory after the listing is not 1.0.7's, and
-stays. Case is folded, since local disk may fold it, so a name the export
-only re-cased is not deleted as dropped.
 
 The listed sizes and CRC32s never let a file be skipped. A 1.0.7 post has no
 `story_store`, so its republish writes every file, and the next `commit()`

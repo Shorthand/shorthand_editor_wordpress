@@ -192,17 +192,6 @@ class PostType {
 
 		register_post_meta(
 			$this->post_type,
-			'story_legacy_files',
-			array(
-				'single'       => true,
-				'type'         => 'object',
-				'description'  => __( 'Files a story published by plugin 1.0.7 or earlier left on local disk, as its first republish found them', 'the-shorthand-editor' ),
-				'show_in_rest' => false,
-			)
-		);
-
-		register_post_meta(
-			$this->post_type,
 			'story_pulls',
 			array(
 				'single'       => true,
@@ -277,7 +266,7 @@ class PostType {
 	}
 
 	public function is_protected_meta( $prot, $meta_key, $meta_type ) {
-		$protected_meta_keys = array( 'story_id', 'story_body', 'story_head', 'story_version', 'story_update_nonce', 'story_update_state', 'story_update_warning', 'story_manifest', 'story_store', 'story_legacy_files', 'story_pulls', 'story_excerpt', 'story_cover', 'story_cover_attachment', 'story_title_pending' );
+		$protected_meta_keys = array( 'story_id', 'story_body', 'story_head', 'story_version', 'story_update_nonce', 'story_update_state', 'story_update_warning', 'story_manifest', 'story_store', 'story_pulls', 'story_excerpt', 'story_cover', 'story_cover_attachment', 'story_title_pending' );
 		if ( 'post' !== $meta_type ) {
 			return $prot;
 		}
