@@ -63,7 +63,7 @@ final class LegacyBundleTest extends WordPressTestCase {
 	 * when the post is deleted, after any number of failed attempts.
 	 */
 	public function test_a_legacy_story_whose_republish_failed_twice_is_deleted_with_its_media(): void {
-		$this->write_bundle( array( 'article.html', 'assets/photo.jpg' ) );
+		$files = $this->write_bundle( array( 'article.html', 'assets/photo.jpg' ) );
 		update_post_meta( 7, 'story_body', '<article></article>' );
 
 		$uploads = $this->stored( array( 'article.html', 'assets/photo.jpg' ) );
@@ -83,9 +83,70 @@ final class LegacyBundleTest extends WordPressTestCase {
 
 		$this->assertEqualsCanonicalizing( array( 'article.html', 'assets/photo.jpg' ), array_keys( get_post_meta( 7, 'story_manifest', true ) ) );
 
+		$later = $this->write_bundle( array( 'assets/later.jpg' ) );
+
 		$bundle->delete();
 
 		$this->assertSame( array(), $uploads->objects(), 'The image 1.0.7 wrote was left in uploads.' );
+		$this->assertEqualsCanonicalizing( $files, array_unique( $this->deleted() ), 'The files 1.0.7 wrote were left on local disk.' );
+		$this->assertNotContains( $later[0], $this->deleted(), 'A file 1.0.7 did not write was deleted.' );
+	}
+
+	/**
+	 * When uploads is a bucket, as with WP Stateless `ephemeral`, its deletes
+	 * never reach the files 1.0.7 wrote to local disk. A successful republish
+	 * removes from disk what the export dropped, and the delete removes the
+	 * rest. A file written there after the listing is not 1.0.7's, and stays.
+	 */
+	public function test_a_legacy_story_republished_to_a_bucket_leaves_nothing_on_local_disk(): void {
+		$files = $this->write_bundle( array( 'article.html', 'assets/photo.jpg', 'assets/old.jpg' ) );
+		update_post_meta( 7, 'story_body', '<article></article>' );
+
+		$uploads = new FakeUploads();
+		$bundle  = new Bundle( $uploads, 7, 'aBc123' );
+		$archive = $this->make_archive(
+			array(
+				'article.html'     => 'article',
+				'assets/photo.jpg' => 'photo',
+			)
+		);
+
+		$this->assertIsArray( $bundle->publish_archive( '11111', $archive ) );
+
+		$this->assertSame( array( $files[2] ), $this->deleted(), 'The republish did not remove the dropped image from local disk, or removed more.' );
+
+		$later = $this->write_bundle( array( 'assets/later.jpg' ) );
+
+		$bundle->delete();
+
+		$this->assertSame( array(), $uploads->objects() );
+		$this->assertEqualsCanonicalizing( $files, array_unique( $this->deleted() ), 'The files 1.0.7 wrote were left on local disk.' );
+		$this->assertNotContains( $later[0], $this->deleted(), 'A file 1.0.7 did not write was deleted.' );
+	}
+
+	/**
+	 * Local disk may fold case. A name the export only re-cased is the file
+	 * the republish just wrote, so it is not deleted as dropped.
+	 */
+	public function test_a_legacy_republish_that_only_changes_case_deletes_nothing_from_local_disk(): void {
+		$this->write_bundle( array( 'article.html', 'assets/Photo.JPG' ) );
+		update_post_meta( 7, 'story_body', '<article></article>' );
+
+		$bundle = new Bundle( new FakeUploads(), 7, 'aBc123' );
+
+		$this->assertIsArray(
+			$bundle->publish_archive(
+				'11111',
+				$this->make_archive(
+					array(
+						'article.html'     => 'article',
+						'assets/photo.jpg' => 'photo',
+					)
+				)
+			)
+		);
+
+		$this->assertSame( array(), $this->deleted() );
 	}
 
 	/**

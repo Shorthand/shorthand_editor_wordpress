@@ -21,6 +21,7 @@ rendered page is built from `story_body`.
 | `story_body` | string | Rendered article markup, asset URLs rewritten |
 | `story_manifest` | object | Name, size, and CRC32 per bundle file |
 | `story_store` | object | Bundle URL when `story_manifest` was last fully written |
+| `story_legacy_files` | object | Names of the files a 1.0.7 bundle left on local disk |
 | `story_update_nonce` | string | Nonce of the in-flight pull |
 | `story_update_state` | object | Progress of the in-flight pull |
 | `story_pulls` | object | Download chunks awaiting cleanup |
@@ -74,8 +75,9 @@ migration. On a permanent delete, an absent `story_manifest` with a
 `story_body` means a story from 1.0.7 or earlier: on local disk,
 `Bundle::delete()` lists its bundle directory instead. The first republish
 of such a story lists the directory too, and records the files it finds as
-`story_manifest` before it copies anything. See § "A legacy story after a
-republish" in `docs/services/file-system.md`.
+`story_manifest` before it copies anything, and their names as
+`story_legacy_files`. See § "A legacy story after a republish" in
+`docs/services/file-system.md`.
 
 The key is written only after a successful copy, and is the only record of
 what the bundle holds. It says what to skip on republish, what to delete when
@@ -123,6 +125,29 @@ publish from skipping on them.
 
 `Bundle::delete()` removes the manifest's files at the current path only, then
 removes both keys.
+
+## story_legacy_files
+
+The files a story last published by plugin 1.0.7 or earlier left on local
+disk, as its first republish listed them. Keys are bundle paths; each value is
+`true`.
+
+```php
+array(
+    'article.html'     => true,
+    'assets/photo.jpg' => true,
+)
+```
+
+`Uploads` may delete from a bucket only, as WP Stateless does in `ephemeral`
+mode, so these files are deleted from local disk directly. A successful
+republish deletes the ones its export dropped, and `Bundle::delete()` deletes
+the rest, then the key. Both go through `wp_delete_file_from_directory()`,
+and only for a file `Bundle::listed()` finds in the current bundle directory.
+Case is folded when comparing with the export.
+
+Written by `Shorthand\Services\Files\Bundle::unpack()`, once, when the story
+has `story_body` and no `story_manifest`. Absent for every other story.
 
 ## story_pulls
 

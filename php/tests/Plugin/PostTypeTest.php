@@ -135,6 +135,14 @@ final class PostTypeTest extends WordPressTestCase {
 		$this->assertTrue( $this->make_post_type()->is_protected_meta( false, 'story_store', 'post' ) );
 	}
 
+	/**
+	 * The list of 1.0.7 files decides what is deleted from local disk, so
+	 * only a publish writes it.
+	 */
+	public function test_the_legacy_file_list_is_protected(): void {
+		$this->assertTrue( $this->make_post_type()->is_protected_meta( false, 'story_legacy_files', 'post' ) );
+	}
+
 	private function make_post_type(): PostType {
 		return new PostType(
 			$this->createStub( Options::class ),

@@ -458,9 +458,9 @@ drop is left behind. Then every file the manifest
 names is deleted, then the manifest and `story_store`. The manifest is the
 record on every host. The one fallback is for a story last published by 1.0.7
 or earlier, which has `story_body` and no manifest: on local disk only, its
-bundle directory is listed and each file deleted. The first republish of such
-a story records that listing as its manifest. See § "A legacy story after a
-republish" in `docs/services/file-system.md`. Files are deleted at the
+bundle directory is listed and each file deleted. Its first republish records
+that listing as its manifest and as `story_legacy_files`. See § "A legacy
+story after a republish" in `docs/services/file-system.md`. Files are deleted at the
 current bundle path only. Files left under an earlier uploads base are the
 admin's. See § "A new uploads base under the same URL" in
 `docs/services/file-system.md`.
