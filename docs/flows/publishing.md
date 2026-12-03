@@ -418,8 +418,8 @@ A cancel that lands after the check lets the worker record the chunk and
 schedule one retry. The retry sees the new nonce and stops at once. The chunk
 stays counted, and the next sweep deletes it.
 
-Changing either order brings back a post stuck at "Saving story to
-WordPress".
+Changing either order leaves a record nothing reads, or a moment in which
+the new pull shows no progress and an open editor stops polling.
 
 ## Leaving publishing
 

@@ -193,10 +193,11 @@ download leaves nothing behind that would have to be removed.
 
 One exception lists a directory. A story last published by plugin 1.0.7 or
 earlier has no `story_manifest`, and its files are on local disk, where
-`master` removed them by deleting the tree. For a post with `story_body` and
-no `story_manifest`, `Bundle::listed()` walks the bundle with
-`RecursiveDirectoryIterator`, on a permanent delete and on the first
-republish. It runs only when the uploads base is not a stream, and only when
+`master` removed them by deleting the tree. `Bundle::listed()` walks the
+bundle with `RecursiveDirectoryIterator`: on the first republish or the
+permanent delete of a post with `story_body` and no `story_manifest`, and
+later to delete the files `story_legacy_files` names, on a permanent delete or
+a republish that drops one. It runs only when the uploads base is not a stream, and only when
 the bundle's real path is exactly the real base plus
 `/shorthand/{post_id}/{story_id}`, so a link cannot lead it into another
 folder. Links inside the bundle are skipped and not followed.
