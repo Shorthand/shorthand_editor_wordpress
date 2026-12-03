@@ -18,8 +18,8 @@ use WP_Error;
  * plugin has to mirror. It says what to skip copying only for the store it was
  * written to, which `story_store` records. The one exception is a bundle
  * that 1.0.7 or earlier published with no manifest: it is listed on local
- * disk to find its files, and those files are deleted there directly, by a
- * republish that drops them or by the delete.
+ * disk, on its first republish or its delete, to find its files, and those
+ * files are deleted there directly.
  *
  * Callers ask for a publish, not for file operations. Where a file lands, what
  * is worth copying again, and how a bundle is emptied on a host that cannot
@@ -346,8 +346,8 @@ class Bundle {
 	/**
 	 * The files in the bundle on local disk, found by listing it.
 	 *
-	 * The one place this plugin lists a directory, for the files a story
-	 * published by 1.0.7 or earlier left on local disk.
+	 * The one place this plugin lists a directory, for stories that 1.0.7 or
+	 * earlier published with no record of their files.
 	 *
 	 * Only on a local uploads base, and only when the bundle's real path is
 	 * exactly the real base plus `/shorthand/{post_id}/{story_id}`, so a link

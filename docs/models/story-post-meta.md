@@ -126,7 +126,7 @@ The merged checksums describe the other store, so the mark keeps any later
 publish from skipping on them.
 
 `Bundle::delete()` removes the manifest's files at the current path only, then
-removes both keys and `story_legacy_files`.
+removes both keys.
 
 ## story_legacy_files
 
