@@ -23,7 +23,8 @@ rendered page is built from `story_body`.
 | `story_store` | object | Bundle URL when `story_manifest` was last fully written |
 | `story_legacy_files` | object | Names of the files a 1.0.7 bundle left on local disk |
 | `story_update_nonce` | string | Nonce of the in-flight pull |
-| `story_update_state` | object | Progress of the in-flight pull |
+| `story_update_state_{nonce}` | object | Progress of the pull with that nonce |
+| `story_update_state` | object | Progress a pull begun before 1.0.12 wrote |
 | `story_pulls` | object | Download chunks awaiting cleanup |
 | `story_excerpt` | string | The excerpt last generated from the story body |
 | `story_cover` | object | The Shorthand cover image the last publish evaluated |
@@ -35,7 +36,8 @@ rendered page is built from `story_body`.
 `Shorthand\Plugin\PostType::register_post_type()` registers every key except
 `story_update_error` and `story_update_warning`, which are written directly by
 `Shorthand\Services\PostAPI::set_story_update_error()` and
-`set_story_update_warning()`.
+`set_story_update_warning()`, and `story_update_state_{nonce}`, whose name
+changes with each pull.
 
 Only `story_id` and `story_version` are exposed over REST.
 
@@ -257,9 +259,25 @@ does not offer them.
 
 ## story_update_state
 
-Progress of the in-flight pull, as produced by
+Progress of one pull, under `story_update_state_{nonce}`, where `{nonce}` is
+the pull's `story_update_nonce`. Each value is produced by
 `Shorthand\Services\StorySyncProgress::to_array()` and read back by
-`from_meta_value()`. Removed when the pull finishes.
+`from_meta_value()`.
+
+`PostAPI::get_story_update_progress()` reads the record of the current
+`story_update_nonce`. Each pull writes and clears only its own record, so a
+superseded worker never writes over or clears the progress of the pull that
+replaced it. `reset_story_pull_request_nonce()` writes the new pull's first
+record before the new nonce, then deletes the old pull's record. A pull
+deletes its record when it finishes. See § "Cancelling a chunk in flight" in
+`docs/flows/publishing.md`.
+
+`story_update_state`, with no nonce, is the record every pull shared before
+1.0.12. The getter reads it while the current pull has no record of its own.
+A write to the current pull's record, and every nonce reset, delete it.
+
+`Shorthand\Plugin\PostType::is_protected_meta()` protects every key that
+starts with `story_update_state_`.
 
 ## story_update_warning
 
@@ -285,8 +303,8 @@ array(
 ```
 
 `Shorthand\Admin\Editor::get_post_story_state()` passes it to the editor as
-`warnings.publishing`, and passes null while `story_update_error` or
-`story_update_state` is set. Protected by
+`warnings.publishing`, and passes null while `story_update_error` or the
+current pull's progress is set. Protected by
 `Shorthand\Plugin\PostType::is_protected_meta()`.
 
 ## story_title_pending

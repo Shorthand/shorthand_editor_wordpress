@@ -230,15 +230,63 @@ class PostAPI {
 		}
 	}
 
-	public function get_story_update_progress( int $post_id ): ?StorySyncProgress {
-		return StorySyncProgress::from_meta_value( get_post_meta( $post_id, 'story_update_state', true ) );
+	/**
+	 * Post meta holding one pull's progress, by the pull's nonce.
+	 *
+	 * Each pull keeps its own record, so a superseded worker never writes
+	 * over or clears the progress of the pull that replaced it. A nonce that
+	 * is not a path segment falls back to `story_update_state`, the one record
+	 * every pull shared before 1.0.12.
+	 *
+	 * @param mixed $nonce Request nonce of the pull.
+	 */
+	private static function progress_key( $nonce ): string {
+		return StoryId::is_valid( $nonce ) ? 'story_update_state_' . $nonce : 'story_update_state';
 	}
 
-	public function set_story_update_progress( int $post_id, ?StorySyncProgress $progress = null ) {
-		if ( ! isset( $progress ) ) {
-			delete_post_meta( $post_id, 'story_update_state' );
+	/**
+	 * Progress of the pull in flight: the one `story_update_nonce` names.
+	 *
+	 * A pull begun before 1.0.12 wrote only `story_update_state`, so that is
+	 * read while the pull has no record of its own.
+	 *
+	 * @param int $post_id Post being pulled.
+	 */
+	public function get_story_update_progress( int $post_id ): ?StorySyncProgress {
+		$value = get_post_meta( $post_id, self::progress_key( get_post_meta( $post_id, 'story_update_nonce', true ) ), true );
+
+		if ( '' === $value ) {
+			$value = get_post_meta( $post_id, 'story_update_state', true );
+		}
+
+		return StorySyncProgress::from_meta_value( $value );
+	}
+
+	/**
+	 * Writes or clears one pull's progress.
+	 *
+	 * Writing or clearing the record of the pull in flight also removes
+	 * `story_update_state`: once that pull has a record of its own, the
+	 * shared value is stale.
+	 *
+	 * @param int                                        $post_id  Post being pulled.
+	 * @param \Shorthand\Services\StorySyncProgress|null $progress Progress to write, or null to clear it.
+	 * @param string|null                                $nonce    Pull the progress belongs to, or null for the pull in flight.
+	 */
+	public function set_story_update_progress( int $post_id, ?StorySyncProgress $progress = null, ?string $nonce = null ): void {
+		$current = get_post_meta( $post_id, 'story_update_nonce', true );
+		$key     = self::progress_key( $nonce ?? $current );
+
+		if ( null === $progress ) {
+			delete_post_meta( $post_id, $key );
 		} else {
-			update_post_meta( $post_id, 'story_update_state', $progress->to_array() );
+			update_post_meta( $post_id, $key, $progress->to_array() );
+		}
+
+		if ( 'story_update_state' !== $key && ( null === $nonce || $nonce === $current )
+			&& metadata_exists( 'post', $post_id, 'story_update_state' )
+		) {
+			delete_post_meta( $post_id, 'story_update_state' );
 		}
 	}
 
@@ -294,12 +342,11 @@ class PostAPI {
 		}
 
 		/* abort any outstanding requests by updating the nonce */
-		$request_nonce = $this->reset_story_pull_request_nonce( $post_id );
+		$request_nonce = $this->reset_story_pull_request_nonce( $post_id, new StorySyncProgress( 0, 'Requesting story from Shorthand' ) );
 
 		$this->sweep_story_pulls( $bundle );
 
 		$this->set_story_update_error( $post_id );
-		$this->set_story_update_progress( $post_id, new StorySyncProgress( 0, 'Requesting story from Shorthand' ) );
 
 		$download_url = $this->post_download_request( (string) $story_id );
 
@@ -323,10 +370,33 @@ class PostAPI {
 		);
 	}
 
-	private function reset_story_pull_request_nonce( int $post_id ): string {
-		$value = wp_rand( 10000, 99999 );
-		$nonce = "{$value}";
+	/**
+	 * Gives the post a new pull nonce, which stops any pull in flight at its next step.
+	 *
+	 * The new pull's progress is written before its nonce, so no reader sees
+	 * the nonce without it. The old pull's record goes after, and so does
+	 * `story_update_state`. The new nonce always differs from the old one, or
+	 * the old record's removal would take the new one with it.
+	 *
+	 * @param int                                        $post_id Post to pull.
+	 * @param \Shorthand\Services\StorySyncProgress|null $initial Progress of the new pull, or null when no pull follows.
+	 * @return string The new nonce.
+	 */
+	private function reset_story_pull_request_nonce( int $post_id, ?StorySyncProgress $initial = null ): string {
+		$previous = get_post_meta( $post_id, 'story_update_nonce', true );
+
+		do {
+			$nonce = (string) wp_rand( 10000, 99999 );
+		} while ( $nonce === $previous );
+
+		if ( null !== $initial ) {
+			update_post_meta( $post_id, self::progress_key( $nonce ), $initial->to_array() );
+		}
+
 		update_post_meta( $post_id, 'story_update_nonce', $nonce );
+		delete_post_meta( $post_id, self::progress_key( $previous ) );
+		delete_post_meta( $post_id, 'story_update_state' );
+
 		return $nonce;
 	}
 
@@ -515,10 +585,10 @@ class PostAPI {
 	 * the post leaving publishing, discards the chunk, clears its progress and
 	 * stops without asking for a retry.
 	 *
-	 * Progress is written before the nonce is checked, and
-	 * `unpublish_story()` resets the nonce before it clears progress. So
-	 * either this check sees the new nonce, or the cancel clears this write.
-	 * No order of the two requests leaves the post showing a cancelled pull.
+	 * Progress is written to this pull's own record, before the nonce is
+	 * checked. A new nonce retires that record, so either this check sees the
+	 * new nonce and clears the write, or the reset removes it. Neither touches
+	 * the progress of a pull that replaced this one.
 	 *
 	 * @param \Shorthand\Services\StoryUpdateTask $args Pull to download.
 	 * @return \WP_Error|null
@@ -555,10 +625,10 @@ class PostAPI {
 
 		$progress = $args->get_progress_percent( 90 );
 
-		$this->set_story_update_progress( $args->post_id, new StorySyncProgress( $progress, 'Saving story to WordPress' ) );
+		$this->set_story_update_progress( $args->post_id, new StorySyncProgress( $progress, 'Saving story to WordPress' ), $args->request_nonce );
 
 		if ( ! $this->check_pull_story_status( $args ) ) {
-			$this->set_story_update_progress( $args->post_id );
+			$this->set_story_update_progress( $args->post_id, null, $args->request_nonce );
 			$download->discard_chunk( $chunk );
 			return null;
 		}
@@ -925,7 +995,7 @@ class PostAPI {
 			return $error;
 		}
 
-		$this->set_story_update_progress( $args->post_id );
+		$this->set_story_update_progress( $args->post_id, null, $args->request_nonce );
 
 		$this->set_post_story_version( $args->post_id, (int) $args->content_version );
 
@@ -1234,9 +1304,8 @@ class PostAPI {
 	public function unpublish_story( int $post_id, string $story_id ): void {
 		$this->set_post_story_version( $post_id, null );
 
-		/* Nonce first: `pull_story_chunk()` relies on this order to leave no stale progress. */
+		/* The new nonce stops a pull in flight and retires its progress. */
 		$this->reset_story_pull_request_nonce( $post_id );
-		$this->set_story_update_progress( $post_id );
 
 		$bundle = $this->bundles->open( $post_id, $story_id );
 

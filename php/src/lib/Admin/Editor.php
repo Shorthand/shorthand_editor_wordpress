@@ -177,7 +177,6 @@ class Editor {
 			return $data;
 		}
 
-		$this->post_api->set_story_update_progress( $post_id );
 		$this->post_api->set_story_update_error( $post_id );
 
 		$result = $this->cron->schedule_pull_story( $post_id );

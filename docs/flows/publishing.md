@@ -24,7 +24,7 @@ is `connected`:
 | Status moves into `publish` or `future` from any other status | Always |
 | Already published, `story_update_error` post meta is set | Always, as a retry |
 | Already published, `story_version` post meta is absent | Always |
-| Already published, `story_update_state` post meta is set | Never; the pull in flight is left to finish |
+| Already published, the current pull's `story_update_state_{nonce}` post meta is set | Never; the pull in flight is left to finish |
 | Already published, Shorthand reports a different `contentVersion` | Always |
 | Already published, Shorthand reports the same `contentVersion` | Never |
 | Already published, the version check itself fails | Always; the pull reports the real failure |
@@ -368,7 +368,7 @@ pull left behind: a chunk count per request nonce.
   cover, so `pull_story_chunk()` deletes it through `Download::discard_chunk()`.
 - A chunk superseded while it downloaded, by a newer publish or by the post
   leaving publishing, is stored but not yet counted. `pull_story_chunk()`
-  checks the nonce again, clears progress, deletes the chunk through
+  checks the nonce again, clears its own progress, deletes the chunk through
   `Download::discard_chunk()` and returns `null`, so it schedules no retry.
   See § "Cancelling a chunk in flight".
 - `pull_story_cleanup()` deletes the chunks and drops the entry, on both a
@@ -388,33 +388,35 @@ chunk to uploads leaves that chunk, named by no entry.
 
 ### Cancelling a chunk in flight
 
-A cancel never leaves a post showing the progress of a cancelled pull. The
-cancel runs in another request, and post meta has no compare-and-set, so the
-guarantee comes from the order of the writes on each side.
+A worker never leaves a post showing the progress of a cancelled pull, and
+never touches the progress of the pull that replaced it. The other side runs
+in another request, and post meta has no compare-and-set, so the guarantee
+comes from a progress record per pull, `story_update_state_{nonce}`, and the
+order of the writes on each side.
+
+`reset_story_pull_request_nonce()`, from `pull_story_begin()` and
+`unpublish_story()`:
+
+1. Writes the new pull's first record, "Requesting story from Shorthand",
+   when a pull follows.
+2. Writes the new `story_update_nonce`.
+3. Deletes the old pull's record, and `story_update_state`.
 
 `pull_story_chunk()`, after a chunk is stored:
 
-1. Writes progress, "Saving story to WordPress".
-2. Checks `story_update_nonce`. On a new nonce it clears progress, deletes
-   the chunk and returns `null`.
+1. Writes its own record, "Saving story to WordPress".
+2. Checks `story_update_nonce`. On a new nonce it deletes its own record,
+   deletes the chunk and returns `null`.
 3. Records the chunk in `story_pulls`, then asks cron for a retry.
 
-`unpublish_story()`:
-
-1. Resets `story_update_nonce`.
-2. Clears `story_update_state`.
-
-If step 2 of `pull_story_chunk()` reads the old nonce, the cancel had not
-started, so its clear runs after the progress write. If it reads the new
-nonce, the worker clears progress itself. Either way no progress is left.
+If step 2 of `pull_story_chunk()` reads the old nonce, the reset's step 3
+runs after the worker's write and deletes it. If it reads the new nonce, the
+worker deletes its record itself. Either way the record goes, and the new
+pull's record is never touched.
 
 A cancel that lands after the check lets the worker record the chunk and
 schedule one retry. The retry sees the new nonce and stops at once. The chunk
 stays counted, and the next sweep deletes it.
-
-A worker superseded by a newer publish can clear the new pull's
-"Requesting story from Shorthand". The new pull writes progress again at its
-next chunk.
 
 Changing either order brings back a post stuck at "Saving story to
 WordPress".
@@ -427,15 +429,15 @@ When a story post moves from `publish` or `future` to any other status,
 every request, from `Shorthand\Plugin\Dependencies::boot()`, so wp-admin,
 REST, WP-CLI and wp-cron are all covered. It needs no connection.
 
-`unpublish_story()` does four things:
+`unpublish_story()` does three things:
 
 1. Deletes `story_version`, so the next publish pulls.
-2. Resets `story_update_nonce`, so a pull in flight stops at its next step. A
-   chunk request already in flight discards its chunk when it returns; see
-   § "Cancelling a chunk in flight". The reset must come before step 3.
-3. Deletes `story_update_state`. `story_update_error` stays: a failed first
-   publish sets it, then returns the post to draft.
-4. Calls `Bundle::invalidate()`, which marks `story_store` stale, so the next
+2. Resets `story_update_nonce`, so a pull in flight stops at its next step,
+   and deletes that pull's progress. A chunk request already in flight
+   discards its chunk when it returns; see § "Cancelling a chunk in flight".
+   `story_update_error` stays: a failed first publish sets it, then returns
+   the post to draft.
+3. Calls `Bundle::invalidate()`, which marks `story_store` stale, so the next
    publish writes every file.
 
 The files stay in uploads. Returning a post to draft and publishing it again is

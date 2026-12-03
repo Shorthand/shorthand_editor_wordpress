@@ -143,6 +143,17 @@ final class PostTypeTest extends WordPressTestCase {
 		$this->assertTrue( $this->make_post_type()->is_protected_meta( false, 'story_legacy_files', 'post' ) );
 	}
 
+	/**
+	 * Each pull's progress decides whether a save schedules another pull, so
+	 * only a pull writes it.
+	 */
+	public function test_each_pull_progress_record_is_protected(): void {
+		$post_type = $this->make_post_type();
+
+		$this->assertTrue( $post_type->is_protected_meta( false, 'story_update_state_12345', 'post' ) );
+		$this->assertFalse( $post_type->is_protected_meta( false, 'story_update_state_12345', 'user' ) );
+	}
+
 	private function make_post_type(): PostType {
 		return new PostType(
 			$this->createStub( Options::class ),

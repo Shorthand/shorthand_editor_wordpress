@@ -10,6 +10,7 @@ use Shorthand\Services\Permissions;
 use Shorthand\Services\PostAPI;
 use Shorthand\Services\Shorthand;
 use Shorthand\Services\StoryContentTransformer;
+use Shorthand\Services\StorySyncProgress;
 use Shorthand\Services\StoryCover;
 use Shorthand\Services\StoryTextExtractor;
 use Shorthand\Services\StoryUpdateTask;
@@ -427,8 +428,69 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 
 		$this->assertNull( $result, 'A retry was scheduled for a cancelled pull.' );
 		$this->assertSame( array(), $this->uploads->objects() );
-		$this->assertSame( '', get_post_meta( 7, 'story_update_state', true ) );
+		$this->assert_no_progress( $post_api, $task );
 		$this->assertSame( array( $task->request_nonce => 0 ), get_post_meta( 7, 'story_pulls', true ) );
+	}
+
+	/**
+	 * A second publish begins while the first pull's chunk is in flight. The
+	 * old worker must leave the new pull's progress alone: an open editor
+	 * stops polling when progress disappears, and would miss the new pull.
+	 */
+	public function test_a_chunk_superseded_by_a_new_publish_leaves_its_progress_alone(): void {
+		$task           = $this->begin_pull();
+		$task->file_url = 'https://api.example.test/file/1';
+		$task->size     = 3 * 1024 * 1024 * StoryUpdateTask::CHUNK_SIZE_MB;
+
+		$post_api              = $this->make_post_api();
+		$this->during_request  = function () use ( $post_api ): void {
+			$this->during_request = null;
+			$this->assertInstanceOf( StoryUpdateTask::class, $post_api->pull_story_begin( 7 ) );
+		};
+		$this->chunk_responses = array( array( 'response' => array( 'code' => 206 ) ) );
+
+		$result = $post_api->pull_story_cron( $task );
+
+		$this->assertNull( $result, 'A retry was scheduled for a superseded pull.' );
+		$this->assertSame( array(), $this->uploads->objects(), 'The superseded chunk was kept.' );
+		$this->assertSame(
+			array(
+				'percent' => 0.0,
+				'status'  => 'Requesting story from Shorthand',
+			),
+			$post_api->get_story_update_progress( 7 )->to_array(),
+			'The new publish lost its progress.'
+		);
+		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_state_' . $task->request_nonce ) );
+	}
+
+	/**
+	 * A pull begun before progress was kept per pull wrote `story_update_state`.
+	 * That progress still shows until the pull writes its own record.
+	 */
+	public function test_progress_written_before_progress_was_kept_per_pull_still_shows(): void {
+		update_post_meta( 7, 'story_update_nonce', '11111' );
+		update_post_meta(
+			7,
+			'story_update_state',
+			array(
+				'percent' => 40,
+				'status'  => 'Saving story to WordPress',
+			)
+		);
+
+		$post_api = $this->make_post_api();
+
+		$this->assertSame( 40.0, $post_api->get_story_update_progress( 7 )->to_array()['percent'] );
+
+		$post_api->set_story_update_progress( 7, new StorySyncProgress( 50, 'Saving story to WordPress' ), '11111' );
+
+		$this->assertSame( 50.0, $post_api->get_story_update_progress( 7 )->to_array()['percent'] );
+		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_state' ) );
+
+		$post_api->set_story_update_progress( 7, null, '11111' );
+
+		$this->assertNull( $post_api->get_story_update_progress( 7 ) );
 	}
 
 	/**
@@ -441,14 +503,14 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 		$task->size     = 3 * 1024 * 1024 * StoryUpdateTask::CHUNK_SIZE_MB;
 
 		$post_api = $this->make_post_api();
-		$this->unpublish_at( $post_api, 'story_update_state' );
+		$this->unpublish_at( $post_api, 'story_update_state_' . $task->request_nonce );
 		$this->chunk_responses = array( array( 'response' => array( 'code' => 206 ) ) );
 
 		$result = $post_api->pull_story_cron( $task );
 
 		$this->assertNull( $result, 'A retry was scheduled for a cancelled pull.' );
 		$this->assertSame( array(), $this->uploads->objects() );
-		$this->assertSame( '', get_post_meta( 7, 'story_update_state', true ) );
+		$this->assert_no_progress( $post_api, $task );
 		$this->assertSame( array( $task->request_nonce => 0 ), get_post_meta( 7, 'story_pulls', true ) );
 	}
 
@@ -468,11 +530,22 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 		$result = $post_api->pull_story_cron( $task );
 
 		$this->assertSame( 'retry', $result->get_error_code() );
-		$this->assertSame( '', get_post_meta( 7, 'story_update_state', true ) );
+		$this->assert_no_progress( $post_api, $task );
 		$this->assertSame( array( $task->request_nonce => 1 ), get_post_meta( 7, 'story_pulls', true ), 'The stored chunk is counted, so the next sweep removes it.' );
 
 		$this->assertNull( $post_api->pull_story_cron( $task ) );
-		$this->assertSame( '', get_post_meta( 7, 'story_update_state', true ) );
+		$this->assert_no_progress( $post_api, $task );
+	}
+
+	/**
+	 * Asserts the post shows no progress, and the pull left no record of its own.
+	 *
+	 * @param \Shorthand\Services\PostAPI         $post_api PostAPI that reads the progress.
+	 * @param \Shorthand\Services\StoryUpdateTask $task     Pull that was cancelled.
+	 */
+	private function assert_no_progress( PostAPI $post_api, StoryUpdateTask $task ): void {
+		$this->assertNull( $post_api->get_story_update_progress( 7 ), 'The draft shows a cancelled pull.' );
+		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_state_' . $task->request_nonce ), 'The cancelled pull left its progress.' );
 	}
 
 	/**
