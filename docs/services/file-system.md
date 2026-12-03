@@ -316,6 +316,13 @@ rest of the old uploads directory. Three reasons:
   path would delete the live story's files.
 - An orphan is the cheaper failure.
 
+The same holds when a storage plugin starts serving uploads from a bucket.
+The admin republishes each story or copies its files to the bucket, then
+removes the old local `shorthand/` folder. The plugin deletes only through
+`Uploads`, so it does not delete files from a store it no longer writes to.
+Files of a 1.0.7 story that the admin copied to a bucket, and that the new
+export no longer has, stay after a delete, because a bucket cannot be listed.
+
 Returning a post to draft and publishing it again writes every file of one
 story. See the section "Forcing a full republish".
 
