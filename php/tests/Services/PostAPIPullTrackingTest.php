@@ -465,6 +465,29 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 	}
 
 	/**
+	 * A worker whose request died between writing and clearing its progress
+	 * leaves a record no reader looks at. The next reset removes it, with
+	 * every other record but the new pull's.
+	 */
+	public function test_a_new_publish_removes_every_older_progress_record(): void {
+		$progress = array(
+			'percent' => 30,
+			'status'  => 'Saving story to WordPress',
+		);
+		update_post_meta( 7, 'story_update_nonce', '22222' );
+		update_post_meta( 7, 'story_update_state_11111', $progress );
+		update_post_meta( 7, 'story_update_state_22222', $progress );
+		update_post_meta( 7, 'story_update_state', $progress );
+
+		$task = $this->begin_pull();
+
+		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_state_11111' ), 'A dead worker\'s record was kept.' );
+		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_state_22222' ), 'The old pull\'s record was kept.' );
+		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_state' ) );
+		$this->assertTrue( metadata_exists( 'post', 7, 'story_update_state_' . $task->request_nonce ), 'The new pull lost its record.' );
+	}
+
+	/**
 	 * A pull begun before progress was kept per pull wrote `story_update_state`.
 	 * That progress still shows until the pull writes its own record.
 	 */

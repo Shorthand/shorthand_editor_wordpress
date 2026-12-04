@@ -1445,6 +1445,16 @@ function tests_wp_set_post_meta( int $post_id, string $meta_key, $meta_value ): 
 function get_post_meta( int $post_id, string $meta_key = '', bool $single = false ) {
 	$GLOBALS['tests_wp_state']['post_meta_reads'][] = $meta_key;
 
+	/* As in WordPress, no key reads every key, each with its values. */
+	if ( '' === $meta_key ) {
+		return array_map(
+			function ( $value ) {
+				return array( $value );
+			},
+			$GLOBALS['tests_wp_state']['post_meta'][ $post_id ] ?? array()
+		);
+	}
+
 	$meta = isset( $GLOBALS['tests_wp_state']['post_meta'][ $post_id ][ $meta_key ] )
 		? $GLOBALS['tests_wp_state']['post_meta'][ $post_id ][ $meta_key ]
 		: null;

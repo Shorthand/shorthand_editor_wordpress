@@ -374,9 +374,13 @@ class PostAPI {
 	 * Gives the post a new pull nonce, which stops any pull in flight at its next step.
 	 *
 	 * The new pull's progress is written before its nonce, so no reader sees
-	 * the nonce without it. The old pull's record goes after, and so does
-	 * `story_update_state`. The new nonce always differs from the old one, or
-	 * the old record's removal would take the new one with it.
+	 * the nonce without it. Every progress record that existed before the
+	 * reset goes after: the old pull's, `story_update_state`, and any a
+	 * worker left when its request died between writing and clearing it.
+	 * Only records listed before the new one is written are removed, so a
+	 * pull begun at the same time by another request keeps its record unless
+	 * it wrote it first. The new nonce always differs from the old one, so a
+	 * worker of the old pull sees the change.
 	 *
 	 * @param int                                        $post_id Post to pull.
 	 * @param \Shorthand\Services\StorySyncProgress|null $initial Progress of the new pull, or null when no pull follows.
@@ -384,6 +388,13 @@ class PostAPI {
 	 */
 	private function reset_story_pull_request_nonce( int $post_id, ?StorySyncProgress $initial = null ): string {
 		$previous = get_post_meta( $post_id, 'story_update_nonce', true );
+		$records  = array();
+
+		foreach ( array_keys( get_post_meta( $post_id ) ) as $key ) {
+			if ( 0 === strpos( (string) $key, 'story_update_state' ) ) {
+				$records[] = (string) $key;
+			}
+		}
 
 		do {
 			$nonce = (string) wp_rand( 10000, 99999 );
@@ -394,8 +405,12 @@ class PostAPI {
 		}
 
 		update_post_meta( $post_id, 'story_update_nonce', $nonce );
-		delete_post_meta( $post_id, self::progress_key( $previous ) );
-		delete_post_meta( $post_id, 'story_update_state' );
+
+		foreach ( $records as $key ) {
+			if ( self::progress_key( $nonce ) !== $key ) {
+				delete_post_meta( $post_id, $key );
+			}
+		}
 
 		return $nonce;
 	}

@@ -400,7 +400,9 @@ order of the writes on each side.
 1. Writes the new pull's first record, "Requesting story from Shorthand",
    when a pull follows.
 2. Writes the new `story_update_nonce`.
-3. Deletes the old pull's record, and `story_update_state`.
+3. Deletes every progress record that existed before step 1, except the new
+   pull's: the old pull's, `story_update_state`, and any record a worker left
+   when its request died between writing and clearing it.
 
 `pull_story_chunk()`, after a chunk is stored:
 

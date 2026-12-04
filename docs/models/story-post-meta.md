@@ -243,8 +243,10 @@ the pull's `story_update_nonce`. Each value is produced by
 `story_update_nonce`. Each pull writes and clears only its own record, so a
 superseded worker never writes over or clears the progress of the pull that
 replaced it. `reset_story_pull_request_nonce()` writes the new pull's first
-record before the new nonce, then deletes the old pull's record. A pull
-deletes its record when it finishes. See § "Cancelling a chunk in flight" in
+record before the new nonce, then deletes every other progress record that
+existed when the reset began. That includes a record left by a worker whose
+request died between writing and clearing it. A pull deletes its record when
+it finishes. See § "Cancelling a chunk in flight" in
 `docs/flows/publishing.md`.
 
 `story_update_state`, with no nonce, is the record every pull shared before
