@@ -3,7 +3,7 @@ Contributors: shorthandconnect
 Tags: visual storytelling, page builder, content creation, AI layouts
 Requires at least: 6.0
 Tested up to: 7.1
-Stable tag: 1.0.11
+Stable tag: 1.0.12
 Requires PHP: 7.4
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -366,6 +366,14 @@ page.
 For further support and feedback, contact help@shorthand.com.
 
 == Changelog ==
+
+= 1.0.12 =
+
+- The third argument of the `theshed_post_process_body` and `theshed_post_process_head` filters is the document's path at the root of the story's folder in uploads again (`article.html`, `head.html`), not under `docs/{nonce}/` as in 1.0.8 to 1.0.11.
+- After a story's files move to another URL, such as when a storage plugin starts serving them from a bucket, the next publish writes every file again. The first publish of each story after upgrading does the same, once.
+- If you move the uploads folder but keep its URL, keep each story's files at the same place inside it. The plugin does not copy or delete files at the old location.
+- When a storage plugin starts serving uploads from a bucket, republish each story or copy its files there, then remove the old local `shorthand` folder. The plugin does not delete files from a store it no longer writes to.
+- To republish every file of a story, switch its post to draft, then publish it again. The story's files are not deleted while it is a draft.
 
 = 1.0.11 =
 

@@ -181,6 +181,17 @@ class PostType {
 
 		register_post_meta(
 			$this->post_type,
+			'story_store',
+			array(
+				'single'       => true,
+				'type'         => 'object',
+				'description'  => __( 'URL of the story bundle when its manifest was last written, and flags for republishing it', 'the-shorthand-editor' ),
+				'show_in_rest' => false,
+			)
+		);
+
+		register_post_meta(
+			$this->post_type,
 			'story_pulls',
 			array(
 				'single'       => true,
@@ -255,8 +266,12 @@ class PostType {
 	}
 
 	public function is_protected_meta( $prot, $meta_key, $meta_type ) {
-		$protected_meta_keys = array( 'story_id', 'story_body', 'story_head', 'story_version', 'story_update_nonce', 'story_update_state', 'story_manifest', 'story_pulls', 'story_excerpt', 'story_cover', 'story_cover_attachment', 'story_title_pending' );
-		if ( 'post' === $meta_type && in_array( $meta_key, $protected_meta_keys, true ) ) {
+		$protected_meta_keys = array( 'story_id', 'story_body', 'story_head', 'story_version', 'story_update_nonce', 'story_update_state', 'story_update_warning', 'story_manifest', 'story_store', 'story_pulls', 'story_excerpt', 'story_cover', 'story_cover_attachment', 'story_title_pending' );
+		if ( 'post' !== $meta_type ) {
+			return $prot;
+		}
+		/* Each pull keeps its progress under its own nonce. */
+		if ( in_array( $meta_key, $protected_meta_keys, true ) || 0 === strpos( $meta_key, 'story_update_state_' ) ) {
 			return true;
 		}
 		return $prot;

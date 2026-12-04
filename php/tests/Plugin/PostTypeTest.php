@@ -120,6 +120,32 @@ final class PostTypeTest extends WordPressTestCase {
 		$this->assertFalse( $post_type->is_protected_meta( false, 'story_cover', 'user' ) );
 	}
 
+	/**
+	 * The warning is written by a publish, never by hand.
+	 */
+	public function test_the_publishing_warning_is_protected(): void {
+		$this->assertTrue( $this->make_post_type()->is_protected_meta( false, 'story_update_warning', 'post' ) );
+	}
+
+	/**
+	 * The store stamp decides whether a publish may skip files, so only a
+	 * publish writes it.
+	 */
+	public function test_the_store_stamp_is_protected(): void {
+		$this->assertTrue( $this->make_post_type()->is_protected_meta( false, 'story_store', 'post' ) );
+	}
+
+	/**
+	 * Each pull's progress decides whether a save schedules another pull, so
+	 * only a pull writes it.
+	 */
+	public function test_each_pull_progress_record_is_protected(): void {
+		$post_type = $this->make_post_type();
+
+		$this->assertTrue( $post_type->is_protected_meta( false, 'story_update_state_12345', 'post' ) );
+		$this->assertFalse( $post_type->is_protected_meta( false, 'story_update_state_12345', 'user' ) );
+	}
+
 	private function make_post_type(): PostType {
 		return new PostType(
 			$this->createStub( Options::class ),
