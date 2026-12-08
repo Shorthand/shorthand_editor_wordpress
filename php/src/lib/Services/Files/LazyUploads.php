@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * See `docs/services/file-system.md`, section "Decision: resolve uploads on
  * first use".
  *
- * @since 1.0.12
+ * @since 1.1.0
  */
 final class LazyUploads implements Uploads {
 

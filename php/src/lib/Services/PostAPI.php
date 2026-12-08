@@ -236,7 +236,7 @@ class PostAPI {
 	 * Each pull keeps its own record, so a superseded worker never writes
 	 * over or clears the progress of the pull that replaced it. A nonce that
 	 * is not a path segment falls back to `story_update_state`, the one record
-	 * every pull shared before 1.0.12.
+	 * every pull shared before 1.1.0.
 	 *
 	 * @param mixed $nonce Request nonce of the pull.
 	 */
@@ -247,7 +247,7 @@ class PostAPI {
 	/**
 	 * Progress of the pull in flight: the one `story_update_nonce` names.
 	 *
-	 * A pull begun before 1.0.12 wrote only `story_update_state`, so that is
+	 * A pull begun before 1.1.0 wrote only `story_update_state`, so that is
 	 * read while the pull has no record of its own.
 	 *
 	 * @param int $post_id Post being pulled.
@@ -814,7 +814,7 @@ class PostAPI {
 		/**
 		 * Filters the seconds one story download request may take.
 		 *
-		 * @since 1.0.12
+		 * @since 1.1.0
 		 *
 		 * @param int $timeout Seconds; 30 for a chunk, 300 for a whole archive.
 		 * @param int $bytes   Bytes the request asks for; 0 when not known.

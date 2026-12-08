@@ -250,7 +250,7 @@ class Dependencies {
 			_doing_it_wrong(
 				__METHOD__,
 				'The uploads directory was chosen before init, so a theshed_uploads filter added after this point is missed.',
-				'1.0.12'
+				'1.1.0'
 			);
 		}
 
@@ -274,7 +274,7 @@ class Dependencies {
 			_doing_it_wrong(
 				__METHOD__,
 				esc_html__( 'The theshed_uploads filter returned a value that is not an Uploads, so it is ignored and the default uploads directory is used.', 'the-shorthand-editor' ),
-				'1.0.12'
+				'1.1.0'
 			);
 
 			$uploads = $default_uploads;

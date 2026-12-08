@@ -15,7 +15,7 @@ class Version {
 	/**
 	 * @var string
 	 */
-	const PLUGIN_VERSION = '1.0.12';
+	const PLUGIN_VERSION = '1.1.0';
 	/**
 	 * @var string
 	 */

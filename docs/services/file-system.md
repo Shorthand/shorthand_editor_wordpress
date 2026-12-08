@@ -399,7 +399,7 @@ named things in the table; nothing else crosses the boundary.
 
 | Item | Owner | Shape |
 | --- | --- | --- |
-| `Shorthand\Services\Files\Uploads` | This plugin | Interface, five methods. Public from 1.0.12: a change to a signature, or a new method, is a breaking change to the sidecar and needs a major version note here |
+| `Shorthand\Services\Files\Uploads` | This plugin | Interface, five methods. Public from 1.1.0: a change to a signature, or a new method, is a breaking change to the sidecar and needs a major version note here |
 | `theshed_uploads` | This plugin | Filter, applied once per request on the first file operation, through `LazyUploads`. Add it before `init`. Receives the default `WpUploads`; must return an `Uploads` |
 | `theshed_get_story_url` | This plugin | Filter, already applied in `Bundle::url()`. Receives the local bundle URL; returns the URL a browser should use |
 

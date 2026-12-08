@@ -33,7 +33,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * See `docs/services/file-system.md`.
  *
- * @since 1.0.12
+ * @since 1.1.0
  */
 interface Uploads {
 

@@ -23,7 +23,7 @@ rendered page is built from `story_body`.
 | `story_store` | object | Bundle URL when `story_manifest` was last fully written |
 | `story_update_nonce` | string | Nonce of the in-flight pull |
 | `story_update_state_{nonce}` | object | Progress of the pull with that nonce |
-| `story_update_state` | object | Progress a pull begun before 1.0.12 wrote |
+| `story_update_state` | object | Progress a pull begun before 1.1.0 wrote |
 | `story_pulls` | object | Download chunks awaiting cleanup |
 | `story_excerpt` | string | The excerpt last generated from the story body |
 | `story_cover` | object | The Shorthand cover image the last publish evaluated |
@@ -250,7 +250,7 @@ it finishes. See § "Cancelling a chunk in flight" in
 `docs/flows/publishing.md`.
 
 `story_update_state`, with no nonce, is the record every pull shared before
-1.0.12. The getter reads it while the current pull has no record of its own.
+1.1.0. The getter reads it while the current pull has no record of its own.
 A write to the current pull's record, and every nonce reset, delete it.
 
 `Shorthand\Plugin\PostType::is_protected_meta()` protects every key that

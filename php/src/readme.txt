@@ -3,7 +3,7 @@ Contributors: shorthandconnect
 Tags: visual storytelling, page builder, content creation, AI layouts
 Requires at least: 6.0
 Tested up to: 7.1
-Stable tag: 1.0.12
+Stable tag: 1.1.0
 Requires PHP: 7.4
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -367,7 +367,7 @@ For further support and feedback, contact help@shorthand.com.
 
 == Changelog ==
 
-= 1.0.12 =
+= 1.1.0 =
 
 - The third argument of the `theshed_post_process_body` and `theshed_post_process_head` filters is the document's path at the root of the story's folder in uploads again (`article.html`, `head.html`), not under `docs/{nonce}/` as in 1.0.8 to 1.0.11.
 - After a story's files move to another URL, such as when a storage plugin starts serving them from a bucket, the next publish writes every file again. The first publish of each story after upgrading does the same, once.
