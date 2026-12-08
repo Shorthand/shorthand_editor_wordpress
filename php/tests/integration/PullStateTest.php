@@ -115,6 +115,33 @@ class PullStateTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A new publish that replaces the record between a worker's read and its
+	 * write fails the write's compare, so the new pull's progress stands.
+	 */
+	public function test_a_progress_write_raced_by_a_new_publish_fails(): void {
+		$nonce       = $this->reset( new StorySyncProgress( 0, 'Requesting story from Shorthand' ) );
+		$replacement = null;
+
+		$this->once_on_query(
+			function () use ( &$replacement ): void {
+				$replacement = $this->reset( new StorySyncProgress( 0, 'Requesting story from Shorthand' ) );
+			}
+		);
+
+		$this->post_api->set_story_update_progress( $this->post_id, new StorySyncProgress( 50, 'Saving story to WordPress' ), $nonce );
+
+		$this->assertNotNull( $replacement, 'The new publish did not land inside the write.' );
+		$this->assertSame( $replacement, get_post_meta( $this->post_id, 'story_update', true )['nonce'] );
+		$this->assertSame(
+			array(
+				'percent' => 0.0,
+				'status'  => 'Requesting story from Shorthand',
+			),
+			$this->post_api->get_story_update_progress( $this->post_id )->to_array()
+		);
+	}
+
+	/**
 	 * The write compares the record it read with the stored bytes, so a
 	 * value written by `update_post_meta()` must compare equal.
 	 */
@@ -151,6 +178,11 @@ class PullStateTest extends WP_UnitTestCase {
 	 */
 	private function reset( ?StorySyncProgress $initial ): string {
 		$reset = new ReflectionMethod( PostAPI::class, 'reset_story_pull_request_nonce' );
+
+		/* Needed before PHP 8.1, and deprecated from PHP 8.5. */
+		if ( PHP_VERSION_ID < 80100 ) {
+			$reset->setAccessible( true );
+		}
 
 		return $reset->invoke( $this->post_api, $this->post_id, $initial );
 	}
