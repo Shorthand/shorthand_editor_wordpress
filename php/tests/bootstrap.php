@@ -978,9 +978,28 @@ function tests_wp_updated_post_meta(): array {
 }
 
 /**
- * @param mixed $meta_value
+ * As in core, a non-empty `$prev_value` makes the write conditional on an
+ * existing key: `update_post_meta` fires first, then the value is compared
+ * with `$prev_value` as serialized, and the write is skipped on a mismatch. A
+ * missing key is added with no compare.
+ *
+ * @param int    $post_id    Post to write to.
+ * @param string $meta_key   Key to write.
+ * @param mixed  $meta_value Value to write.
+ * @param mixed  $prev_value Value the stored one must equal, or empty for no compare.
+ * @return bool False when the compare fails.
  */
-function update_post_meta( int $post_id, string $meta_key, $meta_value ): bool {
+function update_post_meta( int $post_id, string $meta_key, $meta_value, $prev_value = '' ): bool {
+	if ( metadata_exists( 'post', $post_id, $meta_key ) ) {
+		do_action( 'update_post_meta', 0, $post_id, $meta_key, $meta_value );
+
+		if ( ! empty( $prev_value )
+			&& serialize( $GLOBALS['tests_wp_state']['post_meta'][ $post_id ][ $meta_key ] ) !== serialize( $prev_value ) // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+		) {
+			return false;
+		}
+	}
+
 	$GLOBALS['tests_wp_state']['updated_post_meta'][] = array(
 		'post_id'    => $post_id,
 		'meta_key'   => $meta_key,
@@ -1444,16 +1463,6 @@ function tests_wp_set_post_meta( int $post_id, string $meta_key, $meta_value ): 
  */
 function get_post_meta( int $post_id, string $meta_key = '', bool $single = false ) {
 	$GLOBALS['tests_wp_state']['post_meta_reads'][] = $meta_key;
-
-	/* As in WordPress, no key reads every key, each with its values. */
-	if ( '' === $meta_key ) {
-		return array_map(
-			function ( $value ) {
-				return array( $value );
-			},
-			$GLOBALS['tests_wp_state']['post_meta'][ $post_id ] ?? array()
-		);
-	}
 
 	$meta = isset( $GLOBALS['tests_wp_state']['post_meta'][ $post_id ][ $meta_key ] )
 		? $GLOBALS['tests_wp_state']['post_meta'][ $post_id ][ $meta_key ]

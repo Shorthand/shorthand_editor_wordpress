@@ -36,6 +36,22 @@ The version of the plugin is currently stored in several files:
 When performing a release, the version of the plugin should be
 updated in all these places.
 
+## Downgrades
+
+Downgrading from 1.1.0 or later to a version before 1.1.0 is not
+supported.
+
+The plugin has no downgrade path. Each version reads the data that
+earlier versions wrote. No version reads data that a later version
+wrote.
+
+From 1.1.0, a pull keeps its nonce and progress in the `story_update`
+post meta. The first publish of each story on 1.1.0 deletes
+`story_update_nonce` and `story_update_state`, the keys that 1.0.11
+and earlier read. On an earlier version, a pull begun on 1.1.0 stops
+at its next cron run. See § "Keys before story_update" in
+`docs/models/story-post-meta.md`.
+
 ## Development
 
 The plugin is written in PHP and TypeScript. No additional PHP tooling is

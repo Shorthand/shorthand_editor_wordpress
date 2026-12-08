@@ -136,14 +136,14 @@ final class PostTypeTest extends WordPressTestCase {
 	}
 
 	/**
-	 * Each pull's progress decides whether a save schedules another pull, so
-	 * only a pull writes it.
+	 * The pull record and its progress decide whether a save schedules
+	 * another pull, so only a pull writes them.
 	 */
-	public function test_each_pull_progress_record_is_protected(): void {
+	public function test_the_pull_record_is_protected(): void {
 		$post_type = $this->make_post_type();
 
-		$this->assertTrue( $post_type->is_protected_meta( false, 'story_update_state_12345', 'post' ) );
-		$this->assertFalse( $post_type->is_protected_meta( false, 'story_update_state_12345', 'user' ) );
+		$this->assertTrue( $post_type->is_protected_meta( false, 'story_update', 'post' ) );
+		$this->assertFalse( $post_type->is_protected_meta( false, 'story_update', 'user' ) );
 	}
 
 	private function make_post_type(): PostType {

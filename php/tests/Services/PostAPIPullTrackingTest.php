@@ -461,37 +461,100 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 			$post_api->get_story_update_progress( 7 )->to_array(),
 			'The new publish lost its progress.'
 		);
-		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_state_' . $task->request_nonce ) );
+		$this->assertNotSame( $task->request_nonce, get_post_meta( 7, 'story_update', true )['nonce'] );
 	}
 
 	/**
-	 * A worker whose request died between writing and clearing its progress
-	 * leaves a record no reader looks at. The next reset removes it, with
-	 * every other record but the new pull's.
+	 * Two publishes start together: the second begins inside the first one's
+	 * first meta write. The pull whose nonce is current keeps its progress,
+	 * so an open editor goes on polling.
 	 */
-	public function test_a_new_publish_removes_every_older_progress_record(): void {
+	public function test_overlapping_publish_starts_keep_the_active_pulls_progress(): void {
+		$post_api = $this->make_post_api();
+		$started  = false;
+		$overlap  = function ( $meta_id, $post_id ) use ( $post_api, &$started ): void {
+			if ( $started || 7 !== (int) $post_id ) {
+				return;
+			}
+
+			$started = true;
+			$post_api->pull_story_begin( 7 );
+		};
+
+		add_action( 'added_post_meta', $overlap, 10, 2 );
+		add_action( 'updated_post_meta', $overlap, 10, 2 );
+		$post_api->pull_story_begin( 7 );
+
+		$this->assertTrue( $started, 'The two publishes did not overlap.' );
+		$progress = $post_api->get_story_update_progress( 7 );
+		$this->assertInstanceOf( StorySyncProgress::class, $progress );
+		$this->assertSame( 'Requesting story from Shorthand', $progress->to_array()['status'] );
+	}
+
+	/**
+	 * A new publish that lands between a worker's read of `story_update` and
+	 * its write fails the write's compare, so the new pull's progress stands.
+	 */
+	public function test_a_progress_write_raced_by_a_new_publish_fails(): void {
+		$task     = $this->begin_pull();
+		$post_api = $this->make_post_api();
+		$raced    = false;
+
+		add_action(
+			'update_post_meta',
+			function ( $meta_id, $post_id, $key ) use ( $post_api, &$raced ): void {
+				if ( $raced || 'story_update' !== $key ) {
+					return;
+				}
+
+				$raced = true;
+				$post_api->pull_story_begin( 7 );
+			},
+			10,
+			3
+		);
+
+		$post_api->set_story_update_progress( 7, new StorySyncProgress( 50, 'Saving story to WordPress' ), $task->request_nonce );
+
+		$this->assertTrue( $raced, 'The new publish did not land inside the write.' );
+		$this->assertSame( 'Requesting story from Shorthand', $post_api->get_story_update_progress( 7 )->to_array()['status'], 'The superseded write replaced the new pull\'s progress.' );
+	}
+
+	/**
+	 * A new publish removes the two keys that held the pull state before
+	 * `story_update`.
+	 */
+	public function test_a_new_publish_removes_the_keys_before_the_update_record(): void {
 		$progress = array(
 			'percent' => 30,
 			'status'  => 'Saving story to WordPress',
 		);
 		update_post_meta( 7, 'story_update_nonce', '22222' );
-		update_post_meta( 7, 'story_update_state_11111', $progress );
-		update_post_meta( 7, 'story_update_state_22222', $progress );
 		update_post_meta( 7, 'story_update_state', $progress );
 
 		$task = $this->begin_pull();
 
-		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_state_11111' ), 'A dead worker\'s record was kept.' );
-		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_state_22222' ), 'The old pull\'s record was kept.' );
+		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_nonce' ) );
 		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_state' ) );
-		$this->assertTrue( metadata_exists( 'post', 7, 'story_update_state_' . $task->request_nonce ), 'The new pull lost its record.' );
+		$this->assertSame( $task->request_nonce, get_post_meta( 7, 'story_update', true )['nonce'] );
 	}
 
 	/**
-	 * A pull begun before progress was kept per pull wrote `story_update_state`.
-	 * That progress still shows until the pull writes its own record.
+	 * A site's own field named like the older keys is kept.
 	 */
-	public function test_progress_written_before_progress_was_kept_per_pull_still_shows(): void {
+	public function test_a_new_publish_keeps_a_site_field_named_like_a_progress_record(): void {
+		update_post_meta( 7, 'story_update_statement', 'Site note' );
+
+		$this->begin_pull();
+
+		$this->assertSame( 'Site note', get_post_meta( 7, 'story_update_statement', true ) );
+	}
+
+	/**
+	 * A pull begun before 1.1.0 keeps its progress in `story_update_state`
+	 * until the next reset writes `story_update`. Only that pull writes it.
+	 */
+	public function test_progress_of_a_pull_begun_before_the_update_record_still_shows(): void {
 		update_post_meta( 7, 'story_update_nonce', '11111' );
 		update_post_meta(
 			7,
@@ -506,10 +569,13 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 
 		$this->assertSame( 40.0, $post_api->get_story_update_progress( 7 )->to_array()['percent'] );
 
+		$post_api->set_story_update_progress( 7, new StorySyncProgress( 60, 'Saving story to WordPress' ), '22222' );
+
+		$this->assertSame( 40.0, $post_api->get_story_update_progress( 7 )->to_array()['percent'], 'Another pull wrote the progress.' );
+
 		$post_api->set_story_update_progress( 7, new StorySyncProgress( 50, 'Saving story to WordPress' ), '11111' );
 
 		$this->assertSame( 50.0, $post_api->get_story_update_progress( 7 )->to_array()['percent'] );
-		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_state' ) );
 
 		$post_api->set_story_update_progress( 7, null, '11111' );
 
@@ -517,8 +583,38 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 	}
 
 	/**
-	 * The worker writes progress, then checks the nonce. A move to draft
-	 * between the two is seen by the check, which clears the progress.
+	 * A pull begun before 1.1.0 goes on downloading through the old keys
+	 * after the upgrade, until the next publish replaces them.
+	 */
+	public function test_a_pull_begun_before_the_update_record_still_runs(): void {
+		$task = $this->begin_pull();
+
+		/* As 1.0.11 left the post. */
+		delete_post_meta( 7, 'story_update' );
+		update_post_meta( 7, 'story_update_nonce', $task->request_nonce );
+		update_post_meta(
+			7,
+			'story_update_state',
+			array(
+				'percent' => 0,
+				'status'  => 'Requesting story from Shorthand',
+			)
+		);
+
+		$this->assertSame( 'retry', $this->pull_chunk( $task )->get_error_code() );
+		$this->assertSame( 'Saving story to WordPress', $this->make_post_api()->get_story_update_progress( 7 )->to_array()['status'] );
+		$this->assertFalse( metadata_exists( 'post', 7, 'story_update' ) );
+
+		$this->begin_pull();
+
+		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_nonce' ) );
+		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_state' ) );
+	}
+
+	/**
+	 * A move to draft right after the worker's progress write replaces the
+	 * record, so the nonce check stops the worker and the draft shows no
+	 * progress.
 	 */
 	public function test_a_move_to_draft_after_the_progress_write_clears_it(): void {
 		$task           = $this->begin_pull();
@@ -526,7 +622,7 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 		$task->size     = 3 * 1024 * 1024 * StoryUpdateTask::CHUNK_SIZE_MB;
 
 		$post_api = $this->make_post_api();
-		$this->unpublish_at( $post_api, 'story_update_state_' . $task->request_nonce );
+		$this->unpublish_at( $post_api, 'story_update' );
 		$this->chunk_responses = array( array( 'response' => array( 'code' => 206 ) ) );
 
 		$result = $post_api->pull_story_cron( $task );
@@ -561,14 +657,14 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 	}
 
 	/**
-	 * Asserts the post shows no progress, and the pull left no record of its own.
+	 * Asserts the post shows no progress, and the cancelled pull is no longer current.
 	 *
 	 * @param \Shorthand\Services\PostAPI         $post_api PostAPI that reads the progress.
 	 * @param \Shorthand\Services\StoryUpdateTask $task     Pull that was cancelled.
 	 */
 	private function assert_no_progress( PostAPI $post_api, StoryUpdateTask $task ): void {
 		$this->assertNull( $post_api->get_story_update_progress( 7 ), 'The draft shows a cancelled pull.' );
-		$this->assertFalse( metadata_exists( 'post', 7, 'story_update_state_' . $task->request_nonce ), 'The cancelled pull left its progress.' );
+		$this->assertNotSame( $task->request_nonce, get_post_meta( 7, 'story_update', true )['nonce'], 'The cancelled pull is still current.' );
 	}
 
 	/**
@@ -766,7 +862,14 @@ final class PostAPIPullTrackingTest extends WordPressTestCase {
 				$this->requests[] = $options;
 
 				if ( $this->superseded ) {
-					tests_wp_set_post_meta( 7, 'story_update_nonce', 'newer' );
+					tests_wp_set_post_meta(
+						7,
+						'story_update',
+						array(
+							'nonce'    => 'newer',
+							'progress' => null,
+						)
+					);
 				}
 
 				if ( null !== $this->during_request ) {

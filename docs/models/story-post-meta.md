@@ -1,7 +1,7 @@
 ---
 title: Story post meta
 purpose: The post meta keys a Shorthand story post carries, and the shape of the structured ones.
-updated: 2026-12-02
+updated: 2026-12-07
 ---
 
 # Story post meta
@@ -21,9 +21,9 @@ rendered page is built from `story_body`.
 | `story_body` | string | Rendered article markup, asset URLs rewritten |
 | `story_manifest` | object | Name, size, and CRC32 per bundle file |
 | `story_store` | object | Bundle URL when `story_manifest` was last fully written |
-| `story_update_nonce` | string | Nonce of the in-flight pull |
-| `story_update_state_{nonce}` | object | Progress of the pull with that nonce |
-| `story_update_state` | object | Progress a pull begun before 1.1.0 wrote |
+| `story_update` | object | Nonce of the pull in flight, and its progress |
+| `story_update_nonce` | string | Nonce of a pull begun before 1.1.0 |
+| `story_update_state` | object | Progress of a pull begun before 1.1.0 |
 | `story_pulls` | object | Download chunks awaiting cleanup |
 | `story_excerpt` | string | The excerpt last generated from the story body |
 | `story_cover` | object | The Shorthand cover image the last publish evaluated |
@@ -35,8 +35,7 @@ rendered page is built from `story_body`.
 `Shorthand\Plugin\PostType::register_post_type()` registers every key except
 `story_update_error` and `story_update_warning`, which are written directly by
 `Shorthand\Services\PostAPI::set_story_update_error()` and
-`set_story_update_warning()`, and `story_update_state_{nonce}`, whose name
-changes with each pull.
+`set_story_update_warning()`.
 
 Only `story_id` and `story_version` are exposed over REST.
 
@@ -232,29 +231,46 @@ Both keys are protected by
 `Shorthand\Plugin\PostType::is_protected_meta()`, so the Custom Fields box
 does not offer them.
 
-## story_update_state
+## story_update
 
-Progress of one pull, under `story_update_state_{nonce}`, where `{nonce}` is
-the pull's `story_update_nonce`. Each value is produced by
-`Shorthand\Services\StorySyncProgress::to_array()` and read back by
-`from_meta_value()`.
+The pull in flight and its progress, in one record:
 
-`PostAPI::get_story_update_progress()` reads the record of the current
-`story_update_nonce`. Each pull writes and clears only its own record, so a
-superseded worker never writes over or clears the progress of the pull that
-replaced it. `reset_story_pull_request_nonce()` writes the new pull's first
-record before the new nonce, then deletes every other progress record that
-existed when the reset began. That includes a record left by a worker whose
-request died between writing and clearing it. A pull deletes its record when
-it finishes. See § "Cancelling a chunk in flight" in
+```php
+array(
+    'nonce'    => '48213',
+    'progress' => array( 'percent' => 30.0, 'status' => 'Saving story to WordPress' ),
+)
+```
+
+`progress` is produced by `Shorthand\Services\StorySyncProgress::to_array()`
+and read back by `from_meta_value()`. It is null when no pull is in flight.
+
+One record holds both, so a reader never sees a nonce without its progress.
+`PostAPI::reset_story_pull_request_nonce()` overwrites the whole record, so
+when two publishes start together, the last reset owns both.
+`PostAPI::set_story_update_progress()` writes progress with
+`update_post_meta()` given the record it just read. WordPress runs that as one
+UPDATE that matches the read value, so the write fails once a reset has
+replaced the record. A superseded worker never writes over the progress of the
+pull that replaced it. See § "Cancelling a chunk in flight" in
 `docs/flows/publishing.md`.
 
-`story_update_state`, with no nonce, is the record every pull shared before
-1.1.0. The getter reads it while the current pull has no record of its own.
-A write to the current pull's record, and every nonce reset, delete it.
+The record is overwritten, never deleted. A finished pull and an unpublish
+write it with null progress. On a missing row, a conditional
+`update_post_meta()` inserts without comparing.
 
-`Shorthand\Plugin\PostType::is_protected_meta()` protects every key that
-starts with `story_update_state_`.
+## Keys before story_update
+
+`story_update_nonce` and `story_update_state` held the nonce and the progress
+up to 1.0.11. They are read only while a post has no `story_update`, so a pull
+begun before the upgrade finishes. After writing `story_update`, each reset
+deletes both keys by exact name, and no other key.
+
+Version 1.0.11 and earlier read only the two older keys, so downgrading
+below 1.1.0 is not supported. See § "Downgrades" in `DEVELOPMENT.md`.
+
+`Shorthand\Plugin\PostType::is_protected_meta()` protects `story_update` and
+the two older keys.
 
 ## story_update_warning
 

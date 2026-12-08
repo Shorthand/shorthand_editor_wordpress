@@ -345,14 +345,21 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 	public function test_leaving_publishing_stops_a_pull_and_keeps_its_error(): void {
 		$post_api = $this->make_post_api();
 
-		update_post_meta( 7, 'story_update_nonce', '11111' );
+		update_post_meta(
+			7,
+			'story_update',
+			array(
+				'nonce'    => '11111',
+				'progress' => null,
+			)
+		);
 		update_post_meta( 7, 'story_version', 12 );
 		$post_api->set_story_update_progress( 7, new StorySyncProgress( 50, 'Downloading story' ) );
 		$post_api->set_story_update_error( 7, new \WP_Error( 'pretty', 'The download failed.' ) );
 
 		$post_api->unpublish_story( 7, 'aBc123' );
 
-		$this->assertNotSame( '11111', get_post_meta( 7, 'story_update_nonce', true ) );
+		$this->assertNotSame( '11111', get_post_meta( 7, 'story_update', true )['nonce'] );
 		$this->assertNull( $post_api->get_post_story_version( 7 ) );
 		$this->assertNull( $post_api->get_story_update_progress( 7 ) );
 		$this->assertNotNull( $post_api->get_story_update_error( 7 ) );
@@ -1191,7 +1198,14 @@ final class PostAPIUnpackTest extends WordPressTestCase {
 				}
 			);
 
-		tests_wp_set_post_meta( 7, 'story_update_nonce', 'pull1' );
+		tests_wp_set_post_meta(
+			7,
+			'story_update',
+			array(
+				'nonce'    => 'pull1',
+				'progress' => null,
+			)
+		);
 
 		$task           = new StoryUpdateTask( 7, 'aBc123', 'pull1', 'draft', 'https://api.example.test/download/1' );
 		$task->file_url = 'https://api.example.test/file/1';

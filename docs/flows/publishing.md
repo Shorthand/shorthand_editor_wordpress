@@ -1,7 +1,7 @@
 ---
 title: Publishing a story
 purpose: The end-to-end path from a Shorthand story archive to a rendered WordPress post.
-updated: 2026-12-02
+updated: 2026-12-07
 ---
 
 # Publishing a story
@@ -24,7 +24,7 @@ is `connected`:
 | Status moves into `publish` or `future` from any other status | Always |
 | Already published, `story_update_error` post meta is set | Always, as a retry |
 | Already published, `story_version` post meta is absent | Always |
-| Already published, the current pull's `story_update_state_{nonce}` post meta is set | Never; the pull in flight is left to finish |
+| Already published, the `story_update` post meta holds progress | Never; the pull in flight is left to finish |
 | Already published, Shorthand reports a different `contentVersion` | Always |
 | Already published, Shorthand reports the same `contentVersion` | Never |
 | Already published, the version check itself fails | Always; the pull reports the real failure |
@@ -390,38 +390,41 @@ chunk to uploads leaves that chunk, named by no entry.
 
 A worker never leaves a post showing the progress of a cancelled pull, and
 never touches the progress of the pull that replaced it. The other side runs
-in another request, and post meta has no compare-and-set, so the guarantee
-comes from a progress record per pull, `story_update_state_{nonce}`, and the
-order of the writes on each side.
+in another request. The guarantee comes from one record, `story_update`, that
+holds the nonce and the progress, and a compare-and-set on every progress
+write.
 
 `reset_story_pull_request_nonce()`, from `pull_story_begin()` and
 `unpublish_story()`:
 
-1. Writes the new pull's first record, "Requesting story from Shorthand",
-   when a pull follows.
-2. Writes the new `story_update_nonce`.
-3. Deletes every progress record that existed before step 1, except the new
-   pull's: the old pull's, `story_update_state`, and any record a worker left
-   when its request died between writing and clearing it.
+1. Overwrites `story_update` with a new nonce and the new pull's first
+   progress, "Requesting story from Shorthand", or null progress when no pull
+   follows.
+2. Deletes the keys from before `story_update`: `story_update_nonce` and
+   `story_update_state`.
 
 `pull_story_chunk()`, after a chunk is stored:
 
-1. Writes its own record, "Saving story to WordPress".
-2. Checks `story_update_nonce`. On a new nonce it deletes its own record,
-   deletes the chunk and returns `null`.
+1. Writes "Saving story to WordPress" through `set_story_update_progress()`.
+   It drops the post meta cache, reads `story_update`, and writes it back with
+   `update_post_meta()` given the value read.
+2. Checks the nonce in `story_update`. On a new nonce it deletes the chunk and
+   returns `null`.
 3. Records the chunk in `story_pulls`, then asks cron for a retry.
 
-If step 2 of `pull_story_chunk()` reads the old nonce, the reset's step 3
-runs after the worker's write and deletes it. If it reads the new nonce, the
-worker deletes its record itself. Either way the record goes, and the new
-pull's record is never touched.
+A reset before the worker's read makes step 1 skip, because the nonce
+differs. A reset between the read and the write fails the compare. A reset
+after the write replaces the progress the worker wrote. In each case the new
+pull's progress stands, and the post shows none of the old pull's. When two
+publishes start together, the last reset owns the nonce and its progress, so
+an open editor goes on polling.
 
 A cancel that lands after the check lets the worker record the chunk and
 schedule one retry. The retry sees the new nonce and stops at once. The chunk
 stays counted, and the next sweep deletes it.
 
-Changing either order brings back a post stuck at "Saving story to
-WordPress".
+Deleting `story_update` instead of overwriting it would make the next
+conditional write a plain insert, which a superseded worker could win.
 
 ## Leaving publishing
 
@@ -434,8 +437,8 @@ REST, WP-CLI and wp-cron are all covered. It needs no connection.
 `unpublish_story()` does three things:
 
 1. Deletes `story_version`, so the next publish pulls.
-2. Resets `story_update_nonce`, so a pull in flight stops at its next step,
-   and deletes that pull's progress. A chunk request already in flight
+2. Resets the nonce in `story_update`, so a pull in flight stops at its next
+   step, and clears that pull's progress. A chunk request already in flight
    discards its chunk when it returns; see § "Cancelling a chunk in flight".
    `story_update_error` stays: a failed first publish sets it, then returns
    the post to draft.

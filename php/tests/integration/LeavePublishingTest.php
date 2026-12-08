@@ -17,7 +17,14 @@ class LeavePublishingTest extends WP_UnitTestCase {
 		);
 		update_post_meta( $post_id, 'story_id', 'aBc123' );
 		update_post_meta( $post_id, 'story_version', 12 );
-		update_post_meta( $post_id, 'story_update_nonce', '11111' );
+		update_post_meta(
+			$post_id,
+			'story_update',
+			array(
+				'nonce'    => '11111',
+				'progress' => null,
+			)
+		);
 
 		$uploads = wp_upload_dir();
 		$path    = $uploads['basedir'] . "/shorthand/{$post_id}/aBc123";
@@ -48,6 +55,6 @@ class LeavePublishingTest extends WP_UnitTestCase {
 			get_post_meta( $post_id, 'story_store', true )
 		);
 		$this->assertFalse( metadata_exists( 'post', $post_id, 'story_version' ) );
-		$this->assertNotSame( '11111', get_post_meta( $post_id, 'story_update_nonce', true ) );
+		$this->assertNotSame( '11111', get_post_meta( $post_id, 'story_update', true )['nonce'] );
 	}
 }

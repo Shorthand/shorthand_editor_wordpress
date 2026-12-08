@@ -231,62 +231,115 @@ class PostAPI {
 	}
 
 	/**
-	 * Post meta holding one pull's progress, by the pull's nonce.
+	 * The pull in flight and its progress, as stored in `story_update`.
 	 *
-	 * Each pull keeps its own record, so a superseded worker never writes
-	 * over or clears the progress of the pull that replaced it. A nonce that
-	 * is not a path segment falls back to `story_update_state`, the one record
-	 * every pull shared before 1.1.0.
+	 * One record holds both, so a reader never sees a nonce without its
+	 * progress. The array is returned as stored, so it can be passed back to
+	 * `update_post_meta()` as the value to compare.
 	 *
-	 * @param mixed $nonce Request nonce of the pull.
+	 * @param int $post_id Post being pulled.
+	 * @return array{nonce: string, progress: array|null}|null Null when the post has no record, as after a pull begun before 1.1.0.
 	 */
-	private static function progress_key( $nonce ): string {
-		return StoryId::is_valid( $nonce ) ? 'story_update_state_' . $nonce : 'story_update_state';
+	private function get_story_update( int $post_id ): ?array {
+		$update = get_post_meta( $post_id, 'story_update', true );
+
+		if ( ! is_array( $update ) || ! isset( $update['nonce'] ) || ! is_string( $update['nonce'] ) || ! array_key_exists( 'progress', $update ) ) {
+			return null;
+		}
+
+		return $update;
 	}
 
 	/**
-	 * Progress of the pull in flight: the one `story_update_nonce` names.
+	 * Nonce of the pull in flight.
 	 *
-	 * A pull begun before 1.1.0 wrote only `story_update_state`, so that is
-	 * read while the pull has no record of its own.
+	 * A pull begun before 1.1.0 is named by `story_update_nonce` until the
+	 * next reset writes `story_update`.
+	 *
+	 * @param int $post_id Post being pulled.
+	 */
+	private function get_story_update_nonce( int $post_id ): string {
+		$update = $this->get_story_update( $post_id );
+
+		if ( null === $update ) {
+			return (string) get_post_meta( $post_id, 'story_update_nonce', true );
+		}
+
+		return $update['nonce'];
+	}
+
+	/**
+	 * Progress of the pull in flight.
+	 *
+	 * A pull begun before 1.1.0 keeps its progress in `story_update_state`
+	 * until the next reset writes `story_update`.
 	 *
 	 * @param int $post_id Post being pulled.
 	 */
 	public function get_story_update_progress( int $post_id ): ?StorySyncProgress {
-		$value = get_post_meta( $post_id, self::progress_key( get_post_meta( $post_id, 'story_update_nonce', true ) ), true );
+		$update = $this->get_story_update( $post_id );
 
-		if ( '' === $value ) {
-			$value = get_post_meta( $post_id, 'story_update_state', true );
+		if ( null === $update ) {
+			return StorySyncProgress::from_meta_value( get_post_meta( $post_id, 'story_update_state', true ) );
 		}
 
-		return StorySyncProgress::from_meta_value( $value );
+		return StorySyncProgress::from_meta_value( $update['progress'] );
 	}
 
 	/**
-	 * Writes or clears one pull's progress.
+	 * Writes or clears the progress of one pull.
 	 *
-	 * Writing or clearing the record of the pull in flight also removes
-	 * `story_update_state`: once that pull has a record of its own, the
-	 * shared value is stale.
+	 * The write is a compare-and-set on the whole `story_update` record:
+	 * `update_post_meta()` given the value just read runs one UPDATE that
+	 * matches that value. A reset between the read and the write changes the
+	 * record, so a superseded pull's write fails and the replacement's
+	 * progress stands. The post meta cache is dropped first, so the value
+	 * compared is the stored one.
+	 *
+	 * Without a record, a pull begun before 1.1.0 writes
+	 * `story_update_state`, with no compare.
 	 *
 	 * @param int                                        $post_id  Post being pulled.
 	 * @param \Shorthand\Services\StorySyncProgress|null $progress Progress to write, or null to clear it.
 	 * @param string|null                                $nonce    Pull the progress belongs to, or null for the pull in flight.
 	 */
 	public function set_story_update_progress( int $post_id, ?StorySyncProgress $progress = null, ?string $nonce = null ): void {
-		$current = get_post_meta( $post_id, 'story_update_nonce', true );
-		$key     = self::progress_key( $nonce ?? $current );
+		wp_cache_delete( $post_id, 'post_meta' );
 
-		if ( null === $progress ) {
-			delete_post_meta( $post_id, $key );
-		} else {
-			update_post_meta( $post_id, $key, $progress->to_array() );
+		$observed = $this->get_story_update( $post_id );
+		$value    = null === $progress ? null : $progress->to_array();
+
+		if ( null === $observed ) {
+			$this->set_legacy_progress( $post_id, $value, $nonce );
+			return;
 		}
 
-		if ( 'story_update_state' !== $key && ( null === $nonce || $nonce === $current )
-			&& metadata_exists( 'post', $post_id, 'story_update_state' )
-		) {
+		if ( null !== $nonce && $nonce !== $observed['nonce'] ) {
+			return;
+		}
+
+		$next             = $observed;
+		$next['progress'] = $value;
+
+		update_post_meta( $post_id, 'story_update', $next, $observed );
+	}
+
+	/**
+	 * Writes or clears the progress of a pull begun before 1.1.0.
+	 *
+	 * @param int         $post_id Post being pulled.
+	 * @param array|null  $value   Progress to write, or null to clear it.
+	 * @param string|null $nonce   Pull the progress belongs to, or null for the pull in flight.
+	 */
+	private function set_legacy_progress( int $post_id, ?array $value, ?string $nonce ): void {
+		if ( null !== $nonce && get_post_meta( $post_id, 'story_update_nonce', true ) !== $nonce ) {
+			return;
+		}
+
+		if ( null === $value ) {
 			delete_post_meta( $post_id, 'story_update_state' );
+		} else {
+			update_post_meta( $post_id, 'story_update_state', $value );
 		}
 	}
 
@@ -373,44 +426,41 @@ class PostAPI {
 	/**
 	 * Gives the post a new pull nonce, which stops any pull in flight at its next step.
 	 *
-	 * The new pull's progress is written before its nonce, so no reader sees
-	 * the nonce without it. Every progress record that existed before the
-	 * reset goes after: the old pull's, `story_update_state`, and any a
-	 * worker left when its request died between writing and clearing it.
-	 * Only records listed before the new one is written are removed, so a
-	 * pull begun at the same time by another request keeps its record unless
-	 * it wrote it first. The new nonce always differs from the old one, so a
-	 * worker of the old pull sees the change.
+	 * The nonce and the new pull's first progress go into `story_update` in
+	 * one write. No reader sees one without the other, and when two resets
+	 * overlap, the last write owns both. The record is overwritten, never
+	 * deleted: on a missing row, a conditional `update_post_meta()` inserts
+	 * without comparing.
+	 *
+	 * The two keys that held this state before 1.1.0, `story_update_nonce`
+	 * and `story_update_state`, go after the write. Nothing reads them once
+	 * `story_update` exists.
+	 *
+	 * The new nonce always differs from the old one, so a worker of the old
+	 * pull sees the change.
 	 *
 	 * @param int                                        $post_id Post to pull.
 	 * @param \Shorthand\Services\StorySyncProgress|null $initial Progress of the new pull, or null when no pull follows.
 	 * @return string The new nonce.
 	 */
 	private function reset_story_pull_request_nonce( int $post_id, ?StorySyncProgress $initial = null ): string {
-		$previous = get_post_meta( $post_id, 'story_update_nonce', true );
-		$records  = array();
-
-		foreach ( array_keys( get_post_meta( $post_id ) ) as $key ) {
-			if ( 0 === strpos( (string) $key, 'story_update_state' ) ) {
-				$records[] = (string) $key;
-			}
-		}
+		$previous = $this->get_story_update_nonce( $post_id );
 
 		do {
 			$nonce = (string) wp_rand( 10000, 99999 );
 		} while ( $nonce === $previous );
 
-		if ( null !== $initial ) {
-			update_post_meta( $post_id, self::progress_key( $nonce ), $initial->to_array() );
-		}
+		update_post_meta(
+			$post_id,
+			'story_update',
+			array(
+				'nonce'    => $nonce,
+				'progress' => null === $initial ? null : $initial->to_array(),
+			)
+		);
 
-		update_post_meta( $post_id, 'story_update_nonce', $nonce );
-
-		foreach ( $records as $key ) {
-			if ( self::progress_key( $nonce ) !== $key ) {
-				delete_post_meta( $post_id, $key );
-			}
-		}
+		delete_post_meta( $post_id, 'story_update_nonce' );
+		delete_post_meta( $post_id, 'story_update_state' );
 
 		return $nonce;
 	}
@@ -467,8 +517,7 @@ class PostAPI {
 	private function check_pull_story_status( StoryUpdateTask $args ): bool {
 		wp_cache_delete( $args->post_id, 'post_meta' );
 
-		$nonce = get_post_meta( $args->post_id, 'story_update_nonce', true );
-		return $nonce === $args->request_nonce;
+		return $this->get_story_update_nonce( $args->post_id ) === $args->request_nonce;
 	}
 
 	private function check_file_url( StoryUpdateTask $args ): ?\WP_Error {
@@ -597,13 +646,13 @@ class PostAPI {
 	 * Downloads and stores the task's next chunk, then asks cron to run the task again.
 	 *
 	 * A pull superseded while the chunk downloaded, by a newer publish or by
-	 * the post leaving publishing, discards the chunk, clears its progress and
-	 * stops without asking for a retry.
+	 * the post leaving publishing, discards the chunk and stops without
+	 * asking for a retry.
 	 *
-	 * Progress is written to this pull's own record, before the nonce is
-	 * checked. A new nonce retires that record, so either this check sees the
-	 * new nonce and clears the write, or the reset removes it. Neither touches
-	 * the progress of a pull that replaced this one.
+	 * The progress write compares the `story_update` record, so it fails once
+	 * a reset has replaced the record, and a reset after the write replaces
+	 * the written progress. Either way the progress of a pull that replaced
+	 * this one stands, and the post shows no progress of this pull.
 	 *
 	 * @param \Shorthand\Services\StoryUpdateTask $args Pull to download.
 	 * @return \WP_Error|null
@@ -643,7 +692,6 @@ class PostAPI {
 		$this->set_story_update_progress( $args->post_id, new StorySyncProgress( $progress, 'Saving story to WordPress' ), $args->request_nonce );
 
 		if ( ! $this->check_pull_story_status( $args ) ) {
-			$this->set_story_update_progress( $args->post_id, null, $args->request_nonce );
 			$download->discard_chunk( $chunk );
 			return null;
 		}
