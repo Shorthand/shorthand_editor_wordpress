@@ -1,7 +1,7 @@
 ---
 title: File system service
 purpose: How the plugin writes story files into the WordPress uploads directory on any host, disk or object store.
-updated: 2026-12-02
+updated: 2026-12-07
 ---
 
 # File system service
@@ -296,7 +296,8 @@ A publish writes `url()` into the story's HTML, so the plugin owns the files
 at `url()`. When the base moves under the same URL, the web server serves that
 URL from the new base, so the story works only once the admin has put its
 files there. When the URL changes too, the admin copies the files and replaces
-the URLs in the story HTML. Either way the files end up at
+the old URLs saved in each story post's meta. See the section "Moving story
+files to a bucket". Either way the files end up at
 `path()`, which is always the uploads base plus
 `/shorthand/{post_id}/{story_id}`. So `story_store` holds only `url()`, and
 `Bundle::unpack()` goes on skipping unchanged files after such a move. The
@@ -316,15 +317,38 @@ rest of the old uploads directory. Three reasons:
   path would delete the live story's files.
 - An orphan is the cheaper failure.
 
-The same holds when a storage plugin starts serving uploads from a bucket.
-The admin republishes each story or copies its files to the bucket, then
-removes the old local `shorthand/` folder. The plugin deletes only through
-`Uploads`, so it does not delete files from a store it no longer writes to.
+## Moving story files to a bucket
+
+When a storage plugin starts serving uploads from a bucket, the admin moves
+each story's files. The plugin deletes only through `Uploads`, so it does not
+delete files from a store it no longer writes to.
+
+A publish bakes the bundle's `url()` into the story post's meta:
+
+| Key | Holds |
+| --- | --- |
+| `story_body` | Asset URLs in the article markup the page is built from |
+| `story_head` | Asset URLs in the `<head>` markup |
+| `story_store` | The bundle URL of the last full write |
+
+No file path is stored. The admin moves each story one of two ways:
+
+- **Full republish.** Return the post to draft and publish it again. The
+  publish writes every file to the bucket and the new URLs into all three
+  keys. See the section "Forcing a full republish".
+- **Copy.** Copy all the story's files to the bucket. If the public URL
+  changes, the admin must also migrate the URLs baked into `story_body` and
+  `story_head`, for example with `wp search-replace`, or make the old URLs
+  serve the bucket copies. Otherwise the published story keeps loading its
+  images, styles and scripts from the old origin. A `story_store` left at the
+  old URL only makes the next publish write every file again.
+
+The admin then checks that each story loads its images, styles and scripts,
+and removes the old local `shorthand/` folder only if the storage plugin no
+longer reads or writes there.
+
 Files of a 1.0.7 story that the admin copied to a bucket, and that the new
 export no longer has, stay after a delete, because a bucket cannot be listed.
-
-Returning a post to draft and publishing it again writes every file of one
-story. See the section "Forcing a full republish".
 
 ## Archive entry names
 
