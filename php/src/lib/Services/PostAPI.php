@@ -389,9 +389,10 @@ class PostAPI {
 			return new WP_Error( 'pretty', 'Post does not have a Shorthand story associated with it' );
 		}
 
-		$bundle = $this->bundles->open( $post_id, (string) $story_id );
+		/* Checked as stored: cast first, an array would become the valid ID "Array". */
+		$bundle = $this->bundles->open( $post_id, $story_id );
 		if ( null === $bundle ) {
-			return $this->get_invalid_story_id_error( (string) $story_id );
+			return $this->get_invalid_story_id_error( is_string( $story_id ) ? $story_id : '' );
 		}
 
 		/* abort any outstanding requests by updating the nonce */
@@ -401,7 +402,7 @@ class PostAPI {
 
 		$this->set_story_update_error( $post_id );
 
-		$download_url = $this->post_download_request( (string) $story_id );
+		$download_url = $this->post_download_request( $story_id );
 
 		if ( is_wp_error( $download_url ) ) {
 			return $download_url;

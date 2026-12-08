@@ -326,6 +326,23 @@ final class PostAPITest extends WordPressTestCase {
 		$this->assertSame( 500, $result->get_error_data( 'status' ) );
 	}
 
+	/**
+	 * A `story_id` stored as an array is refused as it is, not cast first to
+	 * the valid-looking ID "Array" and sent to Shorthand.
+	 */
+	public function test_pull_story_begin_refuses_a_story_id_that_is_not_a_string(): void {
+		$shorthand = $this->createMock( Shorthand::class );
+		$shorthand->expects( $this->never() )->method( 'shorthand_api_authed_request' );
+
+		tests_wp_set_post_meta( 123, 'story_id', array( 'story1' ) );
+
+		$post_api = $this->make_post_api( $shorthand, $this->make_connected_auth_state_manager() );
+		$result   = $post_api->pull_story_begin( 123 );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( '', $result->get_error_data( 'story_id' ) );
+	}
+
 	public function test_get_restore_status_returns_draft_for_a_first_time_publish(): void {
 		$this->assertSame( 'draft', PostAPI::get_restore_status( 'auto-draft' ) );
 		$this->assertSame( 'draft', PostAPI::get_restore_status( false ) );
