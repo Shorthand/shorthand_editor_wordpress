@@ -248,16 +248,19 @@ and read back by `from_meta_value()`. It is null when no pull is in flight.
 One record holds both, so a reader never sees a nonce without its progress.
 `PostAPI::reset_story_pull_request_nonce()` overwrites the whole record, so
 when two publishes start together, the last reset owns both.
-`PostAPI::set_story_update_progress()` writes progress with
-`update_post_meta()` given the record it just read. WordPress runs that as one
-UPDATE that matches the read value, so the write fails once a reset has
-replaced the record. A superseded worker never writes over the progress of the
-pull that replaced it. See § "Cancelling a chunk in flight" in
-`docs/flows/publishing.md`.
+`PostAPI::set_story_update_progress()` writes progress with one UPDATE that
+matches the record it just read, so the write fails once a reset has replaced
+the record, and writes nothing once the row is gone. A superseded worker never
+writes over the progress of the pull that replaced it. The write does not use
+`update_post_meta()`, which inserts on a missing row before it compares. See
+§ "Cancelling a chunk in flight" in `docs/flows/publishing.md`.
 
-The record is overwritten, never deleted. A finished pull and an unpublish
-write it with null progress. On a missing row, a conditional
-`update_post_meta()` inserts without comparing.
+The plugin overwrites the record and never deletes it. A finished pull and an
+unpublish write it with null progress. WordPress deletes it with the post.
+
+A post holds one row. Two resets that both find no record each insert one.
+The reset whose row is newer deletes the older, and
+`PostAPI::get_story_update()` reads the newest row in the meantime.
 
 ## Keys before story_update
 

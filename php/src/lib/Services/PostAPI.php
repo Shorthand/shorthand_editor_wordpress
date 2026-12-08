@@ -234,14 +234,19 @@ class PostAPI {
 	 * The pull in flight and its progress, as stored in `story_update`.
 	 *
 	 * One record holds both, so a reader never sees a nonce without its
-	 * progress. The array is returned as stored, so it can be passed back to
-	 * `update_post_meta()` as the value to compare.
+	 * progress. The array is returned as stored, so a progress write can
+	 * compare it with the stored row.
+	 *
+	 * The newest row is read. Two resets that both find no record each insert
+	 * a row, and the later insert owns the record until the earlier row is
+	 * deleted. WordPress loads a post's meta in `meta_id` order.
 	 *
 	 * @param int $post_id Post being pulled.
 	 * @return array{nonce: string, progress: array|null}|null Null when the post has no record, as after a pull begun before 1.1.0.
 	 */
 	private function get_story_update( int $post_id ): ?array {
-		$update = get_post_meta( $post_id, 'story_update', true );
+		$records = get_post_meta( $post_id, 'story_update', false );
+		$update  = is_array( $records ) && $records ? end( $records ) : null;
 
 		if ( ! is_array( $update ) || ! isset( $update['nonce'] ) || ! is_string( $update['nonce'] ) || ! array_key_exists( 'progress', $update ) ) {
 			return null;
@@ -289,12 +294,14 @@ class PostAPI {
 	/**
 	 * Writes or clears the progress of one pull.
 	 *
-	 * The write is a compare-and-set on the whole `story_update` record:
-	 * `update_post_meta()` given the value just read runs one UPDATE that
-	 * matches that value. A reset between the read and the write changes the
-	 * record, so a superseded pull's write fails and the replacement's
-	 * progress stands. The post meta cache is dropped first, so the value
-	 * compared is the stored one.
+	 * The write is a compare-and-set on the whole `story_update` record: one
+	 * UPDATE that matches the row as it was read. A reset between the read and
+	 * the write changes the row, so a superseded pull's write fails and the
+	 * replacement's progress stands. A row deleted between the two, as by a
+	 * permanent delete, stays deleted. `update_post_meta()` cannot do this: on
+	 * a missing row it inserts before it compares, and would bring the old
+	 * nonce back. The post meta cache is dropped first, so the value compared
+	 * is the stored one, and again after a write.
 	 *
 	 * Without a record, a pull begun before 1.1.0 writes
 	 * `story_update_state`, with no compare.
@@ -321,7 +328,24 @@ class PostAPI {
 		$next             = $observed;
 		$next['progress'] = $value;
 
-		update_post_meta( $post_id, 'story_update', $next, $observed );
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- No meta API updates a row without inserting one when it is gone.
+		$changed = $wpdb->update(
+			$wpdb->postmeta,
+			array( 'meta_value' => maybe_serialize( $next ) ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- One post's row, found by post_id and key.
+			array(
+				'post_id'    => $post_id,
+				'meta_key'   => 'story_update', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- One post's row, found by post_id.
+				'meta_value' => maybe_serialize( $observed ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- The compare of the compare-and-set.
+			),
+			array( '%s' ),
+			array( '%d', '%s', '%s' )
+		);
+
+		if ( $changed ) {
+			wp_cache_delete( $post_id, 'post_meta' );
+		}
 	}
 
 	/**
@@ -429,9 +453,12 @@ class PostAPI {
 	 *
 	 * The nonce and the new pull's first progress go into `story_update` in
 	 * one write. No reader sees one without the other, and when two resets
-	 * overlap, the last write owns both. The record is overwritten, never
-	 * deleted: on a missing row, a conditional `update_post_meta()` inserts
-	 * without comparing.
+	 * overlap, the last write owns both.
+	 *
+	 * Two resets that both find no record, as the first after an upgrade from
+	 * 1.0.11 can, each insert a row. A reset whose write inserted then deletes
+	 * the rows older than its own, never a newer one, so the later insert is
+	 * left, and readers take the newest row in the meantime.
 	 *
 	 * The two keys that held this state before 1.1.0, `story_update_nonce`
 	 * and `story_update_state`, go after the write. Nothing reads them once
@@ -451,7 +478,7 @@ class PostAPI {
 			$nonce = (string) wp_rand( 10000, 99999 );
 		} while ( $nonce === $previous );
 
-		update_post_meta(
+		$written = update_post_meta(
 			$post_id,
 			'story_update',
 			array(
@@ -460,10 +487,42 @@ class PostAPI {
 			)
 		);
 
+		if ( is_int( $written ) ) {
+			$this->delete_story_updates_before( $post_id, $written );
+		}
+
 		delete_post_meta( $post_id, 'story_update_nonce' );
 		delete_post_meta( $post_id, 'story_update_state' );
 
 		return $nonce;
+	}
+
+	/**
+	 * Deletes the `story_update` rows inserted before the given one.
+	 *
+	 * Rows are told apart by `meta_id`, not by value, so a slower request
+	 * never deletes a row inserted after its own. No meta API lists the
+	 * `meta_id` of a post's rows outside wp-admin.
+	 *
+	 * @param int $post_id Post being pulled.
+	 * @param int $meta_id Row the reset inserted.
+	 */
+	private function delete_story_updates_before( int $post_id, int $meta_id ): void {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- No meta API lists meta IDs, and the rows must come from the database, not a cache.
+		$older = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT meta_id FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND meta_id < %d",
+				$post_id,
+				'story_update',
+				$meta_id
+			)
+		);
+
+		foreach ( $older as $older_id ) {
+			delete_metadata_by_mid( 'post', (int) $older_id );
+		}
 	}
 
 	/**

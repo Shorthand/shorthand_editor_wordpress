@@ -1532,6 +1532,72 @@ function metadata_exists( string $meta_type, int $object_id, string $meta_key ):
 }
 
 /**
+ * @param mixed $data
+ * @return mixed
+ */
+function maybe_serialize( $data ) {
+	return is_array( $data ) || is_object( $data ) ? serialize( $data ) : $data; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+}
+
+/**
+ * The `$wpdb` calls the plugin makes, against the post meta in the test state.
+ *
+ * The state keeps one value per key, so a post here never holds two rows of a
+ * key, and `update_post_meta()` here never inserts a row it reports by ID.
+ */
+class Tests_Wpdb {
+
+	/** @var string */
+	public $postmeta = 'wp_postmeta';
+
+	/**
+	 * A conditional UPDATE of one post meta row, which inserts nothing.
+	 *
+	 * Fires `update_post_meta` before the compare and `updated_post_meta`
+	 * after a write, as the `update_post_meta()` double does, so a test can
+	 * land a race inside it.
+	 *
+	 * @param string               $table        Table to write.
+	 * @param array<string, mixed> $data         Column values to set.
+	 * @param array<string, mixed> $where        Column values the row must have.
+	 * @param mixed                $format       Unused.
+	 * @param mixed                $where_format Unused.
+	 * @return int Rows changed.
+	 */
+	public function update( string $table, array $data, array $where, $format = null, $where_format = null ): int {
+		$post_id = (int) $where['post_id'];
+		$key     = (string) $where['meta_key'];
+
+		if ( $this->postmeta !== $table || ! metadata_exists( 'post', $post_id, $key ) ) {
+			return 0;
+		}
+
+		do_action( 'update_post_meta', 0, $post_id, $key, $data['meta_value'] );
+
+		if ( ! metadata_exists( 'post', $post_id, $key )
+			|| maybe_serialize( $GLOBALS['tests_wp_state']['post_meta'][ $post_id ][ $key ] ) !== $where['meta_value']
+		) {
+			return 0;
+		}
+
+		$value = unserialize( $data['meta_value'] ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+
+		$GLOBALS['tests_wp_state']['updated_post_meta'][] = array(
+			'post_id'    => $post_id,
+			'meta_key'   => $key,
+			'meta_value' => $value,
+		);
+		$GLOBALS['tests_wp_state']['post_meta'][ $post_id ][ $key ] = $value;
+
+		do_action( 'updated_post_meta', 0, $post_id, $key, $value );
+
+		return 1;
+	}
+}
+
+$GLOBALS['wpdb'] = new Tests_Wpdb();
+
+/**
  * Any `scheme://` path counts as a stream, so the tests' `vip://` and `gs://`
  * bases stand in for registered wrappers.
  */

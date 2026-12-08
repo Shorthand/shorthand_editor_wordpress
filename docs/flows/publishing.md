@@ -400,14 +400,16 @@ write.
 1. Overwrites `story_update` with a new nonce and the new pull's first
    progress, "Requesting story from Shorthand", or null progress when no pull
    follows.
-2. Deletes the keys from before `story_update`: `story_update_nonce` and
+2. If that write inserted a row, deletes the `story_update` rows with a lower
+   `meta_id`.
+3. Deletes the keys from before `story_update`: `story_update_nonce` and
    `story_update_state`.
 
 `pull_story_chunk()`, after a chunk is stored:
 
 1. Writes "Saving story to WordPress" through `set_story_update_progress()`.
    It drops the post meta cache, reads `story_update`, and writes it back with
-   `update_post_meta()` given the value read.
+   one UPDATE that matches the row read.
 2. Checks the nonce in `story_update`. On a new nonce it deletes the chunk and
    returns `null`.
 3. Records the chunk in `story_pulls`, then asks cron for a retry.
@@ -415,16 +417,22 @@ write.
 A reset before the worker's read makes step 1 skip, because the nonce
 differs. A reset between the read and the write fails the compare. A reset
 after the write replaces the progress the worker wrote. In each case the new
-pull's progress stands, and the post shows none of the old pull's. When two
-publishes start together, the last reset owns the nonce and its progress, so
-an open editor goes on polling.
+pull's progress stands. When two publishes start together, the last reset
+owns the nonce and its progress, so an open editor goes on polling. Two
+resets that both find no record, as the first after an upgrade from 1.0.11
+can, each insert a row: readers take the newest, and its reset deletes the
+older.
 
 A cancel that lands after the check lets the worker record the chunk and
-schedule one retry. The retry sees the new nonce and stops at once. The chunk
+schedule one retry. The retry sees the new nonce and stops. The chunk
 stays counted, and the next sweep deletes it.
 
-Deleting `story_update` instead of overwriting it would make the next
-conditional write a plain insert, which a superseded worker could win.
+### A progress write after the record is deleted
+
+`set_story_update_progress()` never inserts. A `story_update` row deleted
+between the worker's read and its write, as by a permanent delete, stays
+deleted. `update_post_meta()` would insert on a missing row before comparing,
+and bring the old nonce back, so the old pull would pass its next nonce check.
 
 ## Leaving publishing
 
