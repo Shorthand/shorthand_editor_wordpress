@@ -1,7 +1,7 @@
 ---
 title: Story post meta
 purpose: The post meta keys a Shorthand story post carries, and the shape of the structured ones.
-updated: 2026-09-17
+updated: 2026-12-07
 ---
 
 # Story post meta
@@ -20,18 +20,22 @@ rendered page is built from `story_body`.
 | `story_head` | string | Rendered `<head>` markup, asset URLs rewritten |
 | `story_body` | string | Rendered article markup, asset URLs rewritten |
 | `story_manifest` | object | Name, size, and CRC32 per bundle file |
-| `story_update_nonce` | string | Nonce of the in-flight pull |
-| `story_update_state` | object | Progress of the in-flight pull |
-| `story_pulls` | object | Pull directories awaiting cleanup |
+| `story_store` | object | Bundle URL when `story_manifest` was last fully written |
+| `story_update` | object | Nonce of the pull in flight, and its progress |
+| `story_update_nonce` | string | Nonce of a pull begun before 1.1.0 |
+| `story_update_state` | object | Progress of a pull begun before 1.1.0 |
+| `story_pulls` | object | Download chunks awaiting cleanup |
 | `story_excerpt` | string | The excerpt last generated from the story body |
 | `story_cover` | object | The Shorthand cover image the last publish evaluated |
 | `story_cover_attachment` | number | Attachment the plugin set as the featured image |
 | `story_title_pending` | string | A title saved in WordPress that Shorthand has not yet received |
 | `story_update_error` | array | Last publish failure, as a flattened `WP_Error` |
+| `story_update_warning` | array | What the last successful publish warned of, as a flattened `WP_Error` |
 
 `Shorthand\Plugin\PostType::register_post_type()` registers every key except
-`story_update_error`, which is written directly by
-`Shorthand\Services\PostAPI::set_story_update_error()`.
+`story_update_error` and `story_update_warning`, which are written directly by
+`Shorthand\Services\PostAPI::set_story_update_error()` and
+`set_story_update_warning()`.
 
 Only `story_id` and `story_version` are exposed over REST.
 
@@ -57,35 +61,92 @@ array(
 )
 ```
 
-Built by `Shorthand\Services\BundleManifest`: `from_archive()` from
-`ZipArchive::statIndex()`, `from_meta()` from the stored value.
+Built by `Shorthand\Services\Files\Manifest`: `from_archive()` from
+`ZipArchive::statIndex()`, `from_meta()` from the stored value. `from_meta()`
+drops and reports a key that is not a safe bundle path, under the rules in
+`docs/services/file-system.md`, section "Archive entry names".
 
-Keys are bundle paths, not archive paths. The two differ for `article.html` and
-`head.html`, which the archive names at its root and the bundle holds under
-`docs/{nonce}/`. During a publish those entries carry an extra `from` key
-naming the archive path; `Shorthand\Services\BaseFileSystem::copy_tree()` reads it,
-then strips it before storage, so the stored manifest describes the bundle only.
+Keys are bundle paths: the archive's entry names, with any `.` or empty
+segment removed. Two entries that name one path share one key.
 
 An absent `story_manifest` means copy every file. That is the state after
 upgrading from a plugin version that did not write one, and it needs no
-migration.
+migration. On a permanent delete, an absent `story_manifest` with a
+`story_body` means a story from 1.0.7 or earlier: on local disk,
+`Bundle::delete()` lists its bundle directory instead. The first republish
+of such a story lists the directory too, and records the files it finds as
+`story_manifest` before it copies anything. See § "A legacy story after a
+republish" in `docs/services/file-system.md`.
 
-The key is written only after a successful copy. See `docs/flows/publishing.md`.
+The key is written only after a successful copy, and is the only record of
+what the bundle holds. It says what to skip on republish, what to delete when
+the story changes, and what to remove when the post is deleted. It says what
+to skip only when `story_store` matches the bundle's current URL.
+Nothing lists the bundle directory. See `docs/services/file-system.md`.
 
-## story_pulls
+## story_store
 
-One entry per in-flight request nonce, recording what that pull left in the
-uploads directory:
+The store the stored `story_manifest` was written to: the bundle's `url()` at
+the last successful publish.
 
 ```php
 array(
-    '9f2c…' => array( 'path' => 'shorthand/12/abc123_9f2c…/', 'files' => 3 ),
+    'url' => 'https://example.com/wp-content/uploads/shorthand/42/aBc123',
 )
 ```
 
-A pull directory cannot be listed on a remote uploads host, so this is the only
-record of which chunk files exist. `files` is the count of `file-N.part`
-entries written so far.
+A republish skips an unchanged file only when this value equals the bundle's
+current `url()`. Otherwise every file is written again, and the new value is
+stored. A new uploads base or a new destination under the same URL is not a
+change: keeping each file at the same path inside uploads is the admin's job.
+No path is stored, because the bundle path is always the uploads base plus
+`shorthand/{post_id}/{story_id}`. A value written by an earlier build may
+still hold `path`. It then matches no `stamp()`, so the next publish writes
+every file once, and nothing reads `path`.
+
+`url` is also the base written into `story_head` and `story_body` at that
+publish.
+
+A value with `stale` set to `true` also means copy every file.
+`Bundle::invalidate()` sets it when the post leaves `publish` or `future`, so
+that publishing again writes every file. The next publish replaces the whole
+value.
+
+An absent `story_store` means copy every file. That is the state after
+upgrading from a plugin version that did not write one, and it needs no
+migration. The cost is one full write per story, on its next publish.
+
+Written by `Shorthand\Services\Files\Bundle::commit()`, together with
+`story_manifest`. A failed copy to another store first adds `'incomplete' =>
+true` to the old `story_store`, then merges its writes into `story_manifest`.
+The merged checksums describe the other store, so the mark keeps any later
+publish from skipping on them.
+
+`Bundle::delete()` removes the manifest's files at the current path only, then
+removes both keys.
+
+## story_pulls
+
+One entry per in-flight request nonce, holding the number of download chunks
+that have arrived so far:
+
+```php
+array(
+    '9f2c…' => 3,
+)
+```
+
+Uploads cannot be listed, so this is the only record of which chunk files
+exist. The paths follow from the post ID, the story ID, the nonce and the
+count, and are rebuilt by
+`Shorthand\Services\Files\Download::chunk_path()`.
+
+Entries written by a plugin version that stored `array( 'path' => …, 'files' =>
+… )` are kept in that shape. Those chunks were written at the older naming, a
+directory beside the bundle, so the shape is what tells the sweep which paths
+to remove: `Shorthand\Services\Files\Download::discard_legacy()` rather than
+`Download::discard()`. `Shorthand\Services\PostAPI` reads both shapes and
+writes the count for a new pull.
 
 ## story_excerpt
 
@@ -170,11 +231,77 @@ Both keys are protected by
 `Shorthand\Plugin\PostType::is_protected_meta()`, so the Custom Fields box
 does not offer them.
 
-## story_update_state
+## story_update
 
-Progress of the in-flight pull, as produced by
-`Shorthand\Services\StorySyncProgress::to_array()` and read back by
-`from_meta_value()`. Removed when the pull finishes.
+The pull in flight and its progress, in one record:
+
+```php
+array(
+    'nonce'    => '48213',
+    'progress' => array( 'percent' => 30.0, 'status' => 'Saving story to WordPress' ),
+)
+```
+
+`progress` is produced by `Shorthand\Services\StorySyncProgress::to_array()`
+and read back by `from_meta_value()`. It is null when no pull is in flight.
+
+One record holds both, so a reader never sees a nonce without its progress.
+`PostAPI::reset_story_pull_request_nonce()` overwrites the whole record, so
+when two publishes start together, the last reset owns both.
+`PostAPI::set_story_update_progress()` writes progress with one UPDATE that
+matches the record it just read, so the write fails once a reset has replaced
+the record, and writes nothing once the row is gone. A superseded worker never
+writes over the progress of the pull that replaced it. The write does not use
+`update_post_meta()`, which inserts on a missing row before it compares. See
+§ "Cancelling a chunk in flight" in `docs/flows/publishing.md`.
+
+The plugin overwrites the record and never deletes it. A finished pull and an
+unpublish write it with null progress. WordPress deletes it with the post.
+
+A post holds one row. Two resets that both find no record each insert one.
+The reset whose row is newer deletes the older, and
+`PostAPI::get_story_update()` reads the newest row in the meantime.
+
+## Keys before story_update
+
+`story_update_nonce` and `story_update_state` held the nonce and the progress
+up to 1.0.11. They are read only while a post has no `story_update`, so a pull
+begun before the upgrade finishes. After writing `story_update`, each reset
+deletes both keys by exact name, and no other key.
+
+Version 1.0.11 and earlier read only the two older keys, so downgrading
+below 1.1.0 is not supported. See § "Downgrades" in `DEVELOPMENT.md`.
+
+`Shorthand\Plugin\PostType::is_protected_meta()` protects `story_update` and
+the two older keys.
+
+## story_update_warning
+
+What the last successful publish warned of, as produced by
+`Shorthand\Services\PostAPI::get_wp_error_as_array()`. Written by
+`Shorthand\Services\PostAPI::set_story_update_warning()` after the manifest is
+committed, and removed by a publish with nothing to warn of. A failed publish
+leaves it alone.
+
+Today the one code is `collision`. Its message names each group of entry names
+that are one file in the store, joined by ` and ` within a group and `; `
+between groups.
+Its data is the groups, from `Shorthand\Services\Files\Manifest::collisions()`.
+
+```php
+array(
+    array(
+        'message' => 'assets/AbC/x.jpg and assets/abc/x.jpg',
+        'data'    => array( array( 'assets/AbC/x.jpg', 'assets/abc/x.jpg' ) ),
+        'code'    => 'collision',
+    ),
+)
+```
+
+`Shorthand\Admin\Editor::get_post_story_state()` passes it to the editor as
+`warnings.publishing`, and passes null while `story_update_error` or the
+current pull's progress is set. Protected by
+`Shorthand\Plugin\PostType::is_protected_meta()`.
 
 ## story_title_pending
 

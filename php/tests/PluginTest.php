@@ -59,7 +59,7 @@ final class PluginTest extends WordPressTestCase {
 				),
 				'body'     => wp_json_encode(
 					array(
-						'version'      => '1.1.0',
+						'version'      => '99.0.0',
 						'homepage'     => 'https://example.test/plugin',
 						'download_url' => 'https://example.test/plugin.zip',
 						'tested'       => '6.8',
@@ -84,7 +84,7 @@ final class PluginTest extends WordPressTestCase {
 
 		$this->assertArrayHasKey( $plugin_key, $result->response );
 		$this->assertSame( 'the-shorthand-editor', $plugin_update->slug );
-		$this->assertSame( '1.1.0', $plugin_update->new_version );
+		$this->assertSame( '99.0.0', $plugin_update->new_version );
 		$this->assertSame( 'https://example.test/plugin.zip', $plugin_update->package );
 		$this->assertSame(
 			array(

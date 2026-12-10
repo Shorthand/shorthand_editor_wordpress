@@ -109,8 +109,6 @@ class Editor {
 	public function init( Loader $loader ) {
 		$loader->add_filter( 'wp_insert_post_data', $this, 'wp_insert_post_data', 10, 4 );
 
-		$loader->add_action( "save_post_{$this->post_type}", $this, 'save_shorthand_story', 10, 2 );
-
 		$loader->add_action( 'edit_form_after_title', $this, 'edit_form_after_title', 10, 1 );
 
 		$loader->add_filter( 'post_row_actions', $this, 'row_action_edit_with_shorthand', 10, 2 );
@@ -124,25 +122,10 @@ class Editor {
 		$loader->add_action( 'wp_ajax_shorthand_get_story_cover', $this, 'ajax_get_story_cover', 10, 1 );
 
 		$loader->add_action( 'wp_ajax_shorthand_import_story_cover', $this, 'ajax_import_story_cover', 10, 1 );
-
-		$loader->add_action( 'before_delete_post', $this, 'before_delete_post', 10, 2 );
 	}
 
 	public function get_story_id( WP_Post $post ): string {
 		return get_post_meta( $post->ID, 'story_id', true );
-	}
-
-	public function before_delete_post( int $post_id, WP_Post $post ): void {
-		if ( $post->post_type !== $this->post_type ) {
-			return;
-		}
-
-		$story_id = get_post_meta( $post_id, 'story_id', true );
-		if ( empty( $story_id ) ) {
-			return;
-		}
-
-		$this->post_api->delete_story_bundle( $post_id, $story_id );
 	}
 
 	/**
@@ -194,7 +177,6 @@ class Editor {
 			return $data;
 		}
 
-		$this->post_api->set_story_update_progress( $post_id );
 		$this->post_api->set_story_update_error( $post_id );
 
 		$result = $this->cron->schedule_pull_story( $post_id );
@@ -262,25 +244,6 @@ class Editor {
 		}
 
 		return $remote_version !== $live_version;
-	}
-
-	/**
-	 * Clears the recorded story version when a post leaves a publishing status.
-	 *
-	 * Publishing itself is scheduled in `wp_insert_post_data()`, which runs
-	 * before the post is saved.
-	 *
-	 * @param int      $post_id Post being saved.
-	 * @param \WP_Post $post    Post being saved.
-	 */
-	public function save_shorthand_story( $post_id, $post ) {
-		if ( $this->post_api->is_storing_text() ) {
-			return;
-		}
-
-		if ( 'publish' !== $post->post_status && 'future' !== $post->post_status ) {
-			$this->post_api->set_post_story_version( $post_id, null );
-		}
 	}
 
 	/**
@@ -578,6 +541,9 @@ class Editor {
 		$state         = $error ? null : $this->post_api->get_story_update_progress( $post_id );
 		$pending_title = $this->title_sync->get_pending( $post_id );
 
-		return ( new StorySyncState( $live_version, $error, $state, $pending_title ) )->to_array();
+		/* A warning describes a finished publish, so an error or a new publish replaces it. */
+		$warning = $error || $state ? null : $this->post_api->get_story_update_warning( $post_id );
+
+		return ( new StorySyncState( $live_version, $error, $state, $pending_title, $warning ) )->to_array();
 	}
 }

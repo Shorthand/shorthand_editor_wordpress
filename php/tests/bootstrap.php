@@ -203,7 +203,14 @@ function tests_wp_reset_state(): void {
 			'baseurl' => 'https://example.test/wp-content/uploads',
 		),
 		'temp_dir'             => sys_get_temp_dir() . '/',
+		'temp_writable'        => true,
 		'copy_error'           => null,
+		'copy_failure'         => false,
+		'delete_failure'       => false,
+		'filesystem_available' => true,
+		'credential_requests'  => 0,
+		'is_admin'             => false,
+		'doing_it_wrong'       => array(),
 		'wp_rand_calls'        => 0,
 		'status_headers'       => array(),
 		'nocache_calls'        => 0,
@@ -221,6 +228,11 @@ function tests_wp_reset_state(): void {
 		'actions_done'         => array(),
 	);
 	$GLOBALS['wp_version']   = '6.0';
+
+	/* `WP_Filesystem` is booted once per request, and one test is one request. */
+	if ( isset( $GLOBALS['wp_filesystem'] ) && is_a( $GLOBALS['wp_filesystem'], 'WP_Filesystem_Base' ) ) {
+		$GLOBALS['wp_filesystem']->errors = new WP_Error();
+	}
 }
 
 tests_wp_reset_state();
@@ -268,6 +280,21 @@ function tests_wp_remote_requests(): array {
 /**
  * @return array<int, array<string, string>>
  */
+/**
+ * @return array<int, array{function: string, message: string, version: string}>
+ */
+function tests_wp_doing_it_wrong(): array {
+	return $GLOBALS['tests_wp_state']['doing_it_wrong'];
+}
+
+function _doing_it_wrong( string $function_name, string $message, string $version ): void {
+	$GLOBALS['tests_wp_state']['doing_it_wrong'][] = array(
+		'function' => $function_name,
+		'message'  => $message,
+		'version'  => $version,
+	);
+}
+
 function tests_wp_settings_errors(): array {
 	return $GLOBALS['tests_wp_state']['settings_errors'];
 }
@@ -354,6 +381,23 @@ function register_setting( string $option_group, string $option_name, array $arg
 }
 
 function is_admin(): bool {
+	return $GLOBALS['tests_wp_state']['is_admin'];
+}
+
+/**
+ * Makes the request an admin page, as `is_admin()` reports it.
+ *
+ * @param bool $admin Whether the request is an admin page.
+ */
+function tests_wp_set_admin( bool $admin = true ): void {
+	$GLOBALS['tests_wp_state']['is_admin'] = $admin;
+}
+
+function wp_doing_ajax(): bool {
+	return false;
+}
+
+function wp_doing_cron(): bool {
 	return false;
 }
 
@@ -934,9 +978,28 @@ function tests_wp_updated_post_meta(): array {
 }
 
 /**
- * @param mixed $meta_value
+ * As in core, a non-empty `$prev_value` makes the write conditional on an
+ * existing key: `update_post_meta` fires first, then the value is compared
+ * with `$prev_value` as serialized, and the write is skipped on a mismatch. A
+ * missing key is added with no compare.
+ *
+ * @param int    $post_id    Post to write to.
+ * @param string $meta_key   Key to write.
+ * @param mixed  $meta_value Value to write.
+ * @param mixed  $prev_value Value the stored one must equal, or empty for no compare.
+ * @return bool False when the compare fails.
  */
-function update_post_meta( int $post_id, string $meta_key, $meta_value ): bool {
+function update_post_meta( int $post_id, string $meta_key, $meta_value, $prev_value = '' ): bool {
+	if ( metadata_exists( 'post', $post_id, $meta_key ) ) {
+		do_action( 'update_post_meta', 0, $post_id, $meta_key, $meta_value );
+
+		if ( ! empty( $prev_value )
+			&& serialize( $GLOBALS['tests_wp_state']['post_meta'][ $post_id ][ $meta_key ] ) !== serialize( $prev_value ) // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+		) {
+			return false;
+		}
+	}
+
 	$GLOBALS['tests_wp_state']['updated_post_meta'][] = array(
 		'post_id'    => $post_id,
 		'meta_key'   => $meta_key,
@@ -945,6 +1008,10 @@ function update_post_meta( int $post_id, string $meta_key, $meta_value ): bool {
 	$GLOBALS['tests_wp_state']['post_meta'][ $post_id ][ $meta_key ] = is_string( $meta_value )
 		? stripslashes( $meta_value )
 		: $meta_value;
+
+	/* Core fires `added_post_meta` for a new key instead; one hook is enough here. */
+	do_action( 'updated_post_meta', 0, $post_id, $meta_key, $meta_value );
+
 	return true;
 }
 
@@ -1297,6 +1364,13 @@ function tests_wp_actions_done( string $hook_name ): array {
 	return $GLOBALS['tests_wp_state']['actions_done'][ $hook_name ] ?? array();
 }
 
+/**
+ * How many times an action has started, from the `do_action()` calls a test made.
+ */
+function did_action( string $hook_name ): int {
+	return count( tests_wp_actions_done( $hook_name ) );
+}
+
 function esc_html_e( string $text, string $domain = '' ): void {
 	echo esc_html( $text );
 }
@@ -1336,6 +1410,13 @@ function esc_attr( string $text ): string {
  */
 function apply_filters( string $hook_name, $value, ...$args ) {
 	$GLOBALS['tests_wp_state']['filter_args'][ $hook_name ][] = $args;
+
+	foreach ( tests_wp_hook_callbacks_in_order( $hook_name ) as $registration ) {
+		$value = call_user_func_array(
+			$registration['callback'],
+			array_slice( array_merge( array( $value ), $args ), 0, $registration['accepted_args'] )
+		);
+	}
 
 	return $value;
 }
@@ -1395,6 +1476,16 @@ function get_post_meta( int $post_id, string $meta_key = '', bool $single = fals
 }
 
 /**
+ * Post meta here is read straight from the state, with no cache to drop.
+ *
+ * @param int|string $key   Cache key.
+ * @param string     $group Cache group.
+ */
+function wp_cache_delete( $key, string $group = '' ): bool {
+	return true;
+}
+
+/**
  * @param mixed $meta_value
  */
 function delete_post_meta( int $post_id, string $meta_key, $meta_value = '' ): bool {
@@ -1417,6 +1508,105 @@ function wp_delete_file( string $file ): void {
 
 function tests_wp_deleted_files(): array {
 	return $GLOBALS['tests_wp_state']['deleted_files'];
+}
+
+/**
+ * Core's guard, without the `wp_delete_file` filter: the real file must sit
+ * inside the real directory.
+ */
+function wp_delete_file_from_directory( string $file, string $directory ): bool {
+	$real_file      = realpath( $file );
+	$real_directory = realpath( $directory );
+
+	if ( false === $real_file || false === $real_directory || 0 !== strpos( $real_file, $real_directory . '/' ) ) {
+		return false;
+	}
+
+	wp_delete_file( $file );
+
+	return true;
+}
+
+function metadata_exists( string $meta_type, int $object_id, string $meta_key ): bool {
+	return 'post' === $meta_type && isset( $GLOBALS['tests_wp_state']['post_meta'][ $object_id ][ $meta_key ] );
+}
+
+/**
+ * @param mixed $data
+ * @return mixed
+ */
+function maybe_serialize( $data ) {
+	return is_array( $data ) || is_object( $data ) ? serialize( $data ) : $data; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+}
+
+/**
+ * The `$wpdb` calls the plugin makes, against the post meta in the test state.
+ *
+ * The state keeps one value per key, so a post here never holds two rows of a
+ * key, and `update_post_meta()` here never inserts a row it reports by ID.
+ */
+class Tests_Wpdb {
+
+	/** @var string */
+	public $postmeta = 'wp_postmeta';
+
+	/**
+	 * A conditional UPDATE of one post meta row, which inserts nothing.
+	 *
+	 * Fires `update_post_meta` before the compare and `updated_post_meta`
+	 * after a write, as the `update_post_meta()` double does, so a test can
+	 * land a race inside it.
+	 *
+	 * @param string               $table        Table to write.
+	 * @param array<string, mixed> $data         Column values to set.
+	 * @param array<string, mixed> $where        Column values the row must have.
+	 * @param mixed                $format       Unused.
+	 * @param mixed                $where_format Unused.
+	 * @return int Rows changed.
+	 */
+	public function update( string $table, array $data, array $where, $format = null, $where_format = null ): int {
+		$post_id = (int) $where['post_id'];
+		$key     = (string) $where['meta_key'];
+
+		if ( $this->postmeta !== $table || ! metadata_exists( 'post', $post_id, $key ) ) {
+			return 0;
+		}
+
+		do_action( 'update_post_meta', 0, $post_id, $key, $data['meta_value'] );
+
+		if ( ! metadata_exists( 'post', $post_id, $key )
+			|| maybe_serialize( $GLOBALS['tests_wp_state']['post_meta'][ $post_id ][ $key ] ) !== $where['meta_value']
+		) {
+			return 0;
+		}
+
+		$value = unserialize( $data['meta_value'] ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+
+		$GLOBALS['tests_wp_state']['updated_post_meta'][] = array(
+			'post_id'    => $post_id,
+			'meta_key'   => $key,
+			'meta_value' => $value,
+		);
+		$GLOBALS['tests_wp_state']['post_meta'][ $post_id ][ $key ] = $value;
+
+		do_action( 'updated_post_meta', 0, $post_id, $key, $value );
+
+		return 1;
+	}
+}
+
+$GLOBALS['wpdb'] = new Tests_Wpdb();
+
+/**
+ * Any `scheme://` path counts as a stream, so the tests' `vip://` and `gs://`
+ * bases stand in for registered wrappers.
+ */
+function wp_is_stream( string $path ): bool {
+	return false !== strpos( $path, '://' );
+}
+
+function wp_normalize_path( string $path ): string {
+	return (string) preg_replace( '|(?<=.)/+|', '/', str_replace( '\\', '/', $path ) );
 }
 
 /**
@@ -1493,6 +1683,10 @@ class Tests_WP_Filesystem extends WP_Filesystem_Base {
 	 * @param string|false $type
 	 */
 	public function delete( string $path, bool $recursive = false, $type = false ): bool {
+		if ( $GLOBALS['tests_wp_state']['delete_failure'] ) {
+			return false;
+		}
+
 		if ( is_file( $path ) ) {
 			return unlink( $path );
 		}
@@ -1512,6 +1706,20 @@ class Tests_WP_Filesystem extends WP_Filesystem_Base {
 		return rmdir( $path );
 	}
 
+	/**
+	 * @return string|false
+	 */
+	public function get_contents( string $path ) {
+		return is_file( $path ) ? file_get_contents( $path ) : false;
+	}
+
+	/**
+	 * @param string|int $mode
+	 */
+	public function put_contents( string $path, string $contents, $mode = false ): bool {
+		return false !== file_put_contents( $path, $contents );
+	}
+
 	public function copy( string $source, string $destination, bool $overwrite = false ): bool {
 		$failure = $GLOBALS['tests_wp_state']['copy_error'];
 
@@ -1522,6 +1730,11 @@ class Tests_WP_Filesystem extends WP_Filesystem_Base {
 			 */
 			$this->errors = new WP_Error( $failure[0], $failure[1] );
 
+			return false;
+		}
+
+		if ( $GLOBALS['tests_wp_state']['copy_failure'] ) {
+			/* A plain failure answers false and leaves `errors` as it found it. */
 			return false;
 		}
 
@@ -1543,12 +1756,53 @@ function tests_wp_set_copy_error( ?string $code, string $message = '' ): void {
 	$GLOBALS['tests_wp_state']['copy_error'] = null === $code ? null : array( $code, $message );
 }
 
+/**
+ * Makes every `WP_Filesystem::copy()` fail without naming a reason.
+ *
+ * `errors` is left as it stands, which is how a failure after a named one
+ * leaves the earlier error in place.
+ *
+ * @param bool $fails Whether copying fails.
+ */
+function tests_wp_set_copy_failure( bool $fails = true ): void {
+	$GLOBALS['tests_wp_state']['copy_failure'] = $fails;
+}
+
+/**
+ * Makes every `WP_Filesystem::delete()` fail, as a host that refuses one does.
+ *
+ * @param bool $fails Whether deleting fails.
+ */
+function tests_wp_set_delete_failure( bool $fails = true ): void {
+	$GLOBALS['tests_wp_state']['delete_failure'] = $fails;
+}
+
 function WP_Filesystem(): bool {
+	if ( ! $GLOBALS['tests_wp_state']['filesystem_available'] ) {
+		/*
+		 * Core assigns the transport before it connects, so a failed FTP
+		 * connection answers false and leaves a disconnected object behind.
+		 */
+		$GLOBALS['wp_filesystem'] = new Tests_WP_Filesystem();
+
+		return false;
+	}
+
 	if ( ! isset( $GLOBALS['wp_filesystem'] ) || ! is_a( $GLOBALS['wp_filesystem'], 'WP_Filesystem_Base' ) ) {
 		$GLOBALS['wp_filesystem'] = new Tests_WP_Filesystem();
 	}
 
 	return true;
+}
+
+/**
+ * Whether `WP_Filesystem()` can boot at all.
+ *
+ * @param bool $available False to boot without credentials, as a locked-down
+ *                        host does.
+ */
+function tests_wp_set_filesystem_available( bool $available ): void {
+	$GLOBALS['tests_wp_state']['filesystem_available'] = $available;
 }
 
 function wp_raise_memory_limit( string $context = 'admin' ): bool {
@@ -1559,7 +1813,19 @@ function wp_raise_memory_limit( string $context = 'admin' ): bool {
  * @return array|false
  */
 function request_filesystem_credentials( string $form_post ) {
-	return array();
+	$GLOBALS['tests_wp_state']['credential_requests']++;
+
+	/* With no credentials to hand, core prints its form and answers false. */
+	echo '<form id="request-filesystem-credentials-form"></form>';
+
+	return false;
+}
+
+/**
+ * How many times the credentials form was asked for.
+ */
+function tests_wp_credential_requests(): int {
+	return $GLOBALS['tests_wp_state']['credential_requests'];
 }
 
 function site_url( string $path = '' ): string {
@@ -1570,8 +1836,24 @@ function get_temp_dir(): string {
 	return $GLOBALS['tests_wp_state']['temp_dir'];
 }
 
+function wp_tempnam( string $filename = '', string $dir = '' ): string {
+	$dir = '' === $dir ? get_temp_dir() : $dir;
+
+	/* As in WordPress: a directory that cannot be written still yields a path, with no file at it. */
+	if ( ! $GLOBALS['tests_wp_state']['temp_writable'] ) {
+		return trailingslashit( $dir ) . $filename . uniqid() . '.tmp';
+	}
+
+	$path = tempnam( $dir, $filename );
+	return false === $path ? '' : $path;
+}
+
 function tests_wp_set_temp_dir( string $path ): void {
 	$GLOBALS['tests_wp_state']['temp_dir'] = trailingslashit( $path );
+}
+
+function tests_wp_set_temp_writable( bool $writable ): void {
+	$GLOBALS['tests_wp_state']['temp_writable'] = $writable;
 }
 
 function wp_mkdir_p( string $target ): bool {

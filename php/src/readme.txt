@@ -3,7 +3,7 @@ Contributors: shorthandconnect
 Tags: visual storytelling, page builder, content creation, AI layouts
 Requires at least: 6.0
 Tested up to: 7.1
-Stable tag: 1.0.11
+Stable tag: 1.1.0
 Requires PHP: 7.4
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -366,6 +366,15 @@ page.
 For further support and feedback, contact help@shorthand.com.
 
 == Changelog ==
+
+= 1.1.0 =
+
+- Downgrading to a version before 1.1.0 is not supported. Earlier versions do not read the publishing state that 1.1.0 writes.
+- The third argument of the `theshed_post_process_body` and `theshed_post_process_head` filters is the document's path at the root of the story's folder in uploads again (`article.html`, `head.html`), not under `docs/{nonce}/` as in 1.0.8 to 1.0.11.
+- After a story's files move to another URL, such as when a storage plugin starts serving them from a bucket, the next publish writes every file again. The first publish of each story after upgrading does the same, once.
+- If you move the uploads folder but keep its URL, keep each story's files at the same place inside it. The plugin does not copy or delete files at the old location.
+- When moving story files to a bucket, complete a full republish of each story (switch its post to draft, then publish it again) or copy all its files. A publish saves the files' URLs in the story post's meta (`story_body`, `story_head`). If the public URL changes and you copy the files, replace the old URLs in that meta, for example with `wp search-replace`, or configure the old URLs to serve the bucket copies. Verify that existing stories load their images, styles and scripts. Remove the local `shorthand` folder only after verification, and only if your storage plugin no longer reads or writes there. The plugin does not delete files from a store it no longer writes to.
+- To republish every file of a story, switch its post to draft, then publish it again. The story's files are not deleted while it is a draft.
 
 = 1.0.11 =
 
