@@ -48,6 +48,14 @@ Shorthand.
 7. Create a new site on Shorthand, or reconnect an existing one
 8. Navigate back to WordPress (using the previous credentials)
 
+New connections and reconnections need PHP OpenSSL with P-384 (secp384r1) support.
+Upgrading leaves existing connections in place. To rotate an existing site's key,
+keep its current credentials, then use the connection steps above and choose the
+same site. Complete one reconnect at a time. Verify that the editor opens an
+existing story and can create a draft. Cancelling before the exchange leaves
+the previous connection active. If the site cannot create a key, ask the
+hosting provider to enable PHP OpenSSL with P-384 and repeat the connection.
+
 From this point, a user with editing permissions in WordPress will be able to
 see the `Stories` list in the WP admin dashboard, containing:
 

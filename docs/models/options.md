@@ -35,6 +35,21 @@ hand.
 | `shorthand_v2_next_signing_key` | string | `null` | Rotated-in signing key |
 | `shorthand_v2_next_verifying_key` | string | `null` | Rotated-in verifying key |
 
+### V2 connection keys
+
+A new Connect attempt stages an ES384 key pair. The local signing option is JSON
+for PHP-JWT. Its `alg` and `d` fields carry the algorithm and signing input
+(P-384 PEM for ES384 or a base64 secret for an existing EdDSA connection).
+Treat both signing options as secrets. Only the verification option is a public
+JWK. Connect sends it with the signed identity and proves possession using the
+returned nonce. A successful API response promotes the pair for editor links.
+
+Updating the plugin does not rotate the site's registration. Reconnect the same
+site to migrate it and check editor access afterwards. For recovery keep the
+version that supports the registered algorithm and complete another reconnect.
+Restoring old local options alone can leave the site and server using different
+keys. Never send option values or signed URLs to support.
+
 ## Removed options
 
 `Options::remove_legacy_options()` runs on upgrade and deletes options the

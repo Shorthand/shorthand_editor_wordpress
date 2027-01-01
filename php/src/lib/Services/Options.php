@@ -104,7 +104,7 @@ class Options {
 			)
 		);
 
-		/* Source: generated locally, sodium Ed25519 keypair.  At rest: JSON-encoded JWK. */
+		/* Source: generated locally. At rest: JSON signing options for PHP-JWT (P-384 PEM or legacy Ed25519 secret). */
 		register_setting(
 			'theshed-internal-options-group',
 			'shorthand_v2_signing_key',
@@ -115,7 +115,7 @@ class Options {
 			)
 		);
 
-		/* Source: generated locally, sodium Ed25519 keypair.  At rest: JSON-encoded JWK. */
+		/* Source: generated locally. At rest: public JWK for the current connection. */
 		register_setting(
 			'theshed-internal-options-group',
 			'shorthand_v2_verifying_key',
@@ -126,7 +126,7 @@ class Options {
 			)
 		);
 
-		/* Source: generated locally, sodium Ed25519 keypair, pending rotation.  At rest: JSON-encoded JWK. */
+		/* Source: generated locally. At rest: JSON signing options for the pending connection. */
 		register_setting(
 			'theshed-internal-options-group',
 			'shorthand_v2_next_signing_key',
@@ -137,7 +137,7 @@ class Options {
 			)
 		);
 
-		/* Source: generated locally, sodium Ed25519 keypair, pending rotation.  At rest: JSON-encoded JWK. */
+		/* Source: generated locally. At rest: public JWK for the pending connection. */
 		register_setting(
 			'theshed-internal-options-group',
 			'shorthand_v2_next_verifying_key',
