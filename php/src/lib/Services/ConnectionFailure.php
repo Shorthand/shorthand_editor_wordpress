@@ -233,6 +233,21 @@ class ConnectionFailure {
 		);
 	}
 
+	/**
+	 * A4 — the server cannot generate a new signing key.
+	 */
+	public static function signing_keys_unavailable(): self {
+		return new self(
+			'connect.keys-unavailable',
+			__( 'WordPress could not create a connection key', 'the-shorthand-editor' ),
+			__( 'This site needs PHP OpenSSL with P-384 support to connect to Shorthand.', 'the-shorthand-editor' ),
+			__( 'Your existing connection and published stories are unchanged.', 'the-shorthand-editor' ),
+			__( 'Ask your hosting provider to enable P-384 key generation in PHP OpenSSL, then try connecting again.', 'the-shorthand-editor' ),
+			array( self::settings_action() ),
+			200
+		);
+	}
+
 	/* ---- B/C: returning to WordPress --------------------------------- */
 
 	/**

@@ -13,6 +13,7 @@ use Shorthand\Services\Shorthand;
 use Shorthand\Services\ShorthandApiClient;
 use Shorthand\Services\WordPressContextProvider;
 use Shorthand\Tests\WordPressTestCase;
+use Shorthand\Vendor\Firebase\JWT\JWK;
 use Shorthand\Vendor\Firebase\JWT\JWT;
 
 final class ShorthandTest extends WordPressTestCase {
@@ -251,6 +252,86 @@ final class ShorthandTest extends WordPressTestCase {
 		$result = $service->list_stories();
 
 		$this->assertInstanceOf( \WP_Error::class, $result );
+	}
+
+	/**
+	 * Read the signed identity the browser takes to Shorthand.
+	 *
+	 * @param string $url Connect or editor URL.
+	 * @return string
+	 */
+	private function url_token( string $url ): string {
+		parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
+		return $query['token'];
+	}
+
+	/**
+	 * A reconnect must leave the old credentials usable until the site proves possession of its new key.
+	 */
+	public function test_reconnect_uses_the_new_public_key_for_identity_proof_and_editor_only_after_success(): void {
+		$version          = new Version();
+		$options          = new Options( $version );
+		$api_client       = $this->createMock( ShorthandApiClient::class );
+		$context_provider = $this->createMock( WordPressContextProvider::class );
+		$error_page       = $this->createMock( ConnectionErrorPage::class );
+		$error_page->expects( $this->never() )->method( 'render' );
+		$context_provider->method( 'get_context' )->willReturn( array() );
+		$service = new Shorthand( $options, $version, $api_client, $context_provider, $error_page, new ConnectionFailureClassifier() );
+
+		$legacy = sodium_crypto_sign_keypair();
+		$options->set_v2_signing_and_verifying_keys(
+			array(
+				'alg' => 'EdDSA',
+				'd'   => base64_encode( sodium_crypto_sign_secretkey( $legacy ) ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Existing site format.
+			),
+			array(
+				'kty' => 'OKP',
+				'crv' => 'Ed25519',
+				'x'   => JWT::urlsafeB64Encode( sodium_crypto_sign_publickey( $legacy ) ),
+			)
+		);
+		update_option( 'shorthand_v2_token', 'previous-token' );
+		$return_url = 'https://blog.example.test/return';
+		$identity   = $this->url_token( $service->get_integration_url( $return_url ) );
+		$header     = json_decode( JWT::urlsafeB64Decode( explode( '.', $identity )[0] ), true );
+		$this->assertSame( 'ES384', $header['alg'] );
+		$public = $header['jwk'];
+		$this->assertSame( 'P-384', $public['crv'] );
+		$this->assertSame( 'EC', $public['kty'] );
+		$this->assertSame( 'ES384', $public['alg'] );
+		$this->assertNotEmpty( $public['kid'] );
+		$this->assertArrayNotHasKey( 'd', $public );
+		$this->assertSame( 48, strlen( JWT::urlsafeB64Decode( $public['x'] ) ) );
+		$this->assertSame( 48, strlen( JWT::urlsafeB64Decode( $public['y'] ) ) );
+		$key = JWK::parseKey( $public );
+		$this->assertSame( 'connect', JWT::decode( $identity, $key )->scope );
+
+		// A cancelled handoff leaves an existing editor session usable.
+		[, $active] = $options->get_v2_signing_and_verifying_keys();
+		$this->assertSame( 'previous-token', $options->get_v2_token() );
+		$old_editor = $this->url_token( $service->get_story_creation_url( $return_url ) );
+		$this->assertSame( 'stories', JWT::decode( $old_editor, JWK::parseKey( $active, 'EdDSA' ) )->scope );
+
+		$api_client->expects( $this->once() )->method( 'request' )->willReturnCallback(
+			function ( $url, $method, $token, $args, $body ) use ( $key, $public ): array {
+				$proof = $body['dpop'];
+				$head  = json_decode( JWT::urlsafeB64Decode( explode( '.', $proof )[0] ), true );
+				$this->assertSame( 'dpop+jwt', $head['typ'] );
+				$this->assertSame( $public, $head['jwk'] );
+				$this->assertSame( 'proof-nonce', JWT::decode( $proof, $key )->nonce );
+				return array(
+					'response' => array( 'code' => 200 ),
+					'body'     => '{"apiToken":"replacement-token"}',
+				);
+			}
+		);
+		$service->connect( $this->return_token( array( 'nonce' => 'proof-nonce' ) ) );
+
+		[, $active] = $options->get_v2_signing_and_verifying_keys();
+		$this->assertSame( $public, $active );
+		$this->assertSame( 'replacement-token', $options->get_v2_token() );
+		$new_editor = $this->url_token( $service->get_story_creation_url( $return_url ) );
+		$this->assertSame( 'stories', JWT::decode( $new_editor, $key )->scope );
 	}
 
 	/**

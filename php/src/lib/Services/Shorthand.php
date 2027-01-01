@@ -66,9 +66,16 @@ class Shorthand {
 	 * @return string
 	 */
 	public function get_integration_url( string $target_url ): string {
-		/* create return path to settings page */
-		$url = get_rest_url();
-		$this->refresh_next_keys();
+		try {
+			$this->refresh_next_keys();
+		} catch ( \Throwable $generation_error ) {
+			$this->connection_error_page->render(
+				ConnectionFailure::signing_keys_unavailable()->with_diagnostics(
+					array( 'exception' => get_class( $generation_error ) )
+				)
+			);
+			return '';
+		}
 
 		$identity = $this->sign_identity_for_connection( $target_url ); // 15 minutes
 
@@ -81,26 +88,45 @@ class Shorthand {
 		return add_query_arg( $args, $url );
 	}
 
+	/**
+	 * Stage a new ES384 pair. An existing connection still needs its own signing key until the API accepts this one.
+	 *
+	 * @throws Exception When this host cannot create a P-384 signing key.
+	 */
 	private function refresh_next_keys(): void {
-		$key_pair = sodium_crypto_sign_keypair();
+		if ( ! defined( 'OPENSSL_KEYTYPE_EC' ) || ! function_exists( 'openssl_pkey_new' ) ) {
+			throw new Exception( 'EC key generation requires PHP OpenSSL.' );
+		}
 
-		$random_key_id = base64_encode( random_bytes( 16 ) );
+		$key_pair = openssl_pkey_new(
+			array(
+				'private_key_type' => OPENSSL_KEYTYPE_EC,
+				'curve_name'       => 'secp384r1',
+			)
+		);
+		if ( false === $key_pair || ! openssl_pkey_export( $key_pair, $private_pem ) ) {
+			throw new Exception( 'Could not export the site signing key.' );
+		}
 
-		$private_key = sodium_crypto_sign_secretkey( $key_pair );
-		$public_key  = JWT::urlsafeB64Encode( sodium_crypto_sign_publickey( $key_pair ) );
+		$details = openssl_pkey_get_details( $key_pair );
+		if ( ! isset( $details['ec']['curve_name'], $details['ec']['x'], $details['ec']['y'] ) || 'secp384r1' !== $details['ec']['curve_name'] ) {
+			throw new Exception( 'Missing P-384 public key coordinates.' );
+		}
 
+		// This private option holds the input to JWT::encode(). Keep its existing field names for upgrades and rollback.
 		$signing_key = array(
-			'kty' => 'OKP',
-			'crv' => 'Ed25519',
-			'alg' => 'EdDSA',
-			'd'   => base64_encode( $private_key ),
+			'alg' => 'ES384',
+			'd'   => $private_pem,
 		);
 
+		// Only this public JWK travels to Shorthand. RFC 7518 requires full-width, unsigned coordinates.
 		$verifying_key = array(
-			'kty' => 'OKP',
-			'kid' => $random_key_id,
-			'crv' => 'Ed25519',
-			'x'   => $public_key,
+			'kty' => 'EC',
+			'kid' => JWT::urlsafeB64Encode( random_bytes( 16 ) ),
+			'crv' => 'P-384',
+			'alg' => $signing_key['alg'],
+			'x'   => JWT::urlsafeB64Encode( str_pad( $details['ec']['x'], 48, "\0", STR_PAD_LEFT ) ),
+			'y'   => JWT::urlsafeB64Encode( str_pad( $details['ec']['y'], 48, "\0", STR_PAD_LEFT ) ),
 		);
 
 		$this->options->set_v2_next_signing_and_verifying_keys( $signing_key, $verifying_key );
